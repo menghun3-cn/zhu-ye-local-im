@@ -1375,6 +1375,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsRegexCaseSensitive => '区分大小写';
 
   @override
+  String get devtoolsRegexMultiLine => '多行';
+
+  @override
+  String get devtoolsRegexDotAll => '点号匹配换行';
+
+  @override
+  String get devtoolsRegexUnicode => 'Unicode';
+
+  @override
   String devtoolsRegexMatchCount(int count) {
     return '$count 个匹配';
   }
@@ -1413,9 +1422,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsCopyFailed => '复制失败';
 
   @override
-  String devtoolsErrorInvalid(String detail) {
-    return '输入无效：$detail';
-  }
+  String get devtoolsOutputTruncated => '输出过长仅显示开头部分，完整内容请复制';
+
+  @override
+  String get devtoolsErrorNotBase64 => '不是合法的 Base64';
+
+  @override
+  String get devtoolsErrorBadUrlEncoding => 'URL 编码无效';
+
+  @override
+  String get devtoolsErrorNotJson => '不是合法的 JSON';
+
+  @override
+  String get devtoolsErrorBadPattern => '正则表达式无效';
+
+  @override
+  String get devtoolsErrorPasswordOptions => '当前选项无法生成密码';
 
   @override
   String get settingsBubbles => '消息气泡';

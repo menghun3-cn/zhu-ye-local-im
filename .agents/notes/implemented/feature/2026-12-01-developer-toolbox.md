@@ -43,6 +43,12 @@ app's top toast) and one file per tool group. Tools that transform text
 recompute after a 250 ms typing debounce and show parse errors inline rather
 than on a button press — the debounce exists because a transform costs tens
 of milliseconds on a megabyte of text and must not run once per keystroke.
+Parse failures are reported in the user's language with a per-tool message
+("not valid JSON", "invalid regular expression") rather than the raw Dart
+exception text, which is English-only. The output card renders at most 4,000
+characters and points at the copy button past that — a single-line 256 KiB
+Base64 result is ~350k characters, more than `SelectableText` can lay out in
+any reasonable time, and the copy button still copies the whole string.
 Generators (UUID) run on an explicit button because live regeneration would
 change the answer under the user's cursor; the password tool regenerates on
 an option change for the opposite reason — a password made under the old
@@ -56,7 +62,9 @@ runs the match on a spawned isolate, waits with a five-second deadline, and
 result while the isolate kept burning CPU, which is the trap this design
 avoids. The same scan counts every match but keeps only the first 500, so a
 million-match pattern cannot flood the widget tree; the header still reports
-the true total.
+the true total. All four `RegExp` flags the engine offers — case sensitivity,
+`multiLine`, `dotAll`, `unicode` — are exposed as chips and forwarded into
+the isolate.
 
 Two details worth recording. The timestamp parser decides the Unix unit by
 *magnitude* (below 10^11 seconds, below 10^14 milliseconds, else divided
@@ -97,7 +105,11 @@ rather than promising the full list. Each tool is a small self-contained
 widget, so a later batch adds a registry entry and a file, not a redesign.
 The password generator guarantees one character per enabled set; the regex
 tool exposes Dart's `RegExp` flags (its syntax differs from JavaScript's in
-edge cases, acceptable for a developer tool that says what it is). All tools
+edge cases, acceptable for a developer tool that says what it is). The colour
+tool parses `hsl()`/`hsla()` in addition to hex and `rgb()`/`rgba()` so its
+own HSL output feeds back in; an alpha below 1 is refused rather than
+silently dropped, because `RgbColor` has no alpha channel and reporting the
+opaque colour would lie about what was typed. All tools
 are offline except none — even the deferred HTTP tester is the only one that
 would ever touch the network.
 

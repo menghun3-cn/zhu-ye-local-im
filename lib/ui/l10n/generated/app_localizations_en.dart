@@ -1445,6 +1445,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsRegexCaseSensitive => 'Case sensitive';
 
   @override
+  String get devtoolsRegexMultiLine => 'Multi-line';
+
+  @override
+  String get devtoolsRegexDotAll => 'Dot matches newline';
+
+  @override
+  String get devtoolsRegexUnicode => 'Unicode';
+
+  @override
   String devtoolsRegexMatchCount(int count) {
     return '$count matches';
   }
@@ -1484,9 +1493,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsCopyFailed => 'Copy failed';
 
   @override
-  String devtoolsErrorInvalid(String detail) {
-    return 'Invalid input: $detail';
-  }
+  String get devtoolsOutputTruncated =>
+      'Output truncated for display — copy for the full text';
+
+  @override
+  String get devtoolsErrorNotBase64 => 'Not valid Base64';
+
+  @override
+  String get devtoolsErrorBadUrlEncoding => 'Not valid URL encoding';
+
+  @override
+  String get devtoolsErrorNotJson => 'Not valid JSON';
+
+  @override
+  String get devtoolsErrorBadPattern => 'Invalid regular expression';
+
+  @override
+  String get devtoolsErrorPasswordOptions =>
+      'These options cannot produce a password';
 
   @override
   String get settingsBubbles => 'Message bubbles';

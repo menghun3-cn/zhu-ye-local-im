@@ -199,10 +199,14 @@ class RgbColor {
   int get hashCode => Object.hash(r, g, b);
 }
 
-/// Parses [input] as `#rgb`, `#rrggbb`, `rgb(r, g, b)` or `rgba(r, g, b, a)`.
+/// Parses [input] as `#rgb`, `#rrggbb`, `rgb(r, g, b)`, `rgba(r, g, b, a)`
+/// or `hsl(h, s%, l%)`.
 ///
 /// Returns null rather than throwing: the tool shows the input's own hint
 /// until it parses, and a half-typed `#ff` is on its way to being a colour.
+/// An `rgba()` alpha below 1 also returns null — [RgbColor] has no alpha
+/// channel, and silently dropping it would report a different colour than
+/// the one typed.
 RgbColor? parseColor(String input) {
   final text = input.trim();
   final hex = RegExp(r'^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$').firstMatch(text);
@@ -214,15 +218,57 @@ RgbColor? parseColor(String input) {
     final value = int.parse(digits, radix: 16);
     return RgbColor((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF);
   }
-  final rgb = RegExp(
-    r'^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)$',
+  final rgba = RegExp(
+    r'^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+)\s*)?\)$',
   ).firstMatch(text);
-  if (rgb != null) {
-    final channels = [for (var i = 1; i <= 3; i++) int.parse(rgb.group(i)!)];
+  if (rgba != null) {
+    if (!_alphaAcceptable(rgba.group(4))) return null;
+    final channels = [for (var i = 1; i <= 3; i++) int.parse(rgba.group(i)!)];
     if (channels.any((c) => c > 255)) return null;
     return RgbColor(channels[0], channels[1], channels[2]);
   }
+  final hsl = RegExp(
+    r'^hsla?\(\s*(-?[\d.]+)(?:deg)?\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%(?:\s*,\s*([\d.]+)\s*)?\)$',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (hsl != null) {
+    if (!_alphaAcceptable(hsl.group(4))) return null;
+    final h = double.tryParse(hsl.group(1)!);
+    final s = double.tryParse(hsl.group(2)!);
+    final l = double.tryParse(hsl.group(3)!);
+    if (h == null || s == null || l == null) return null;
+    return _hslToRgb(h, s, l);
+  }
   return null;
+}
+
+/// Whether an alpha channel can be honoured: absent, or exactly 1. Anything
+/// else — including an unparseable one — is refused rather than dropped.
+bool _alphaAcceptable(String? alpha) {
+  if (alpha == null) return true;
+  final value = double.tryParse(alpha);
+  return value != null && value >= 1;
+}
+
+/// HSL → RGB, the inverse of [colorToHsl]. Saturation and lightness are
+/// percentages; hue wraps, so `hsl(480, …)` is `hsl(120, …)`.
+RgbColor _hslToRgb(double h, double s, double l) {
+  final hue = ((h % 360) + 360) % 360 / 60;
+  final sat = s.clamp(0, 100) / 100;
+  final light = l.clamp(0, 100) / 100;
+  final c = (1 - (2 * light - 1).abs()) * sat;
+  final x = c * (1 - (hue % 2 - 1).abs());
+  final m = light - c / 2;
+  final (r, g, b) = switch (hue.floor()) {
+    0 => (c, x, 0.0),
+    1 => (x, c, 0.0),
+    2 => (0.0, c, x),
+    3 => (0.0, x, c),
+    4 => (x, 0.0, c),
+    _ => (c, 0.0, x),
+  };
+  int channel(double v) => ((v + m) * 255).round().clamp(0, 255);
+  return RgbColor(channel(r), channel(g), channel(b));
 }
 
 /// `#rrggbb`, lowercase — the form design tools and CSS both accept.
@@ -442,6 +488,9 @@ Future<RegexScan> regexScan(
   String pattern,
   String text, {
   bool caseSensitive = true,
+  bool multiLine = false,
+  bool dotAll = false,
+  bool unicode = false,
   Duration timeout = const Duration(seconds: 5),
   int maxKeep = regexScanMaxKeep,
 }) async {
@@ -450,6 +499,9 @@ Future<RegexScan> regexScan(
     pattern,
     text,
     caseSensitive,
+    multiLine,
+    dotAll,
+    unicode,
     maxKeep,
     port.sendPort,
   ]);
@@ -485,13 +537,22 @@ Future<RegexScan> regexScan(
 /// the total count and the kept matches (each a flat list whose first element
 /// is the whole match and the rest its groups), `error` carries the message.
 void _regexScanWorker(List<Object?> job) {
-  final port = job[4] as SendPort;
+  final port = job[7] as SendPort;
   final pattern = job[0] as String;
   final text = job[1] as String;
   final caseSensitive = job[2] as bool;
-  final maxKeep = job[3] as int;
+  final multiLine = job[3] as bool;
+  final dotAll = job[4] as bool;
+  final unicode = job[5] as bool;
+  final maxKeep = job[6] as int;
   try {
-    final regex = RegExp(pattern, caseSensitive: caseSensitive);
+    final regex = RegExp(
+      pattern,
+      caseSensitive: caseSensitive,
+      multiLine: multiLine,
+      dotAll: dotAll,
+      unicode: unicode,
+    );
     var total = 0;
     final kept = <List<String?>>[];
     for (final match in regex.allMatches(text)) {

@@ -35,6 +35,12 @@ void main() {
     test('decode rejects a lone percent', () {
       expect(() => urlDecodeComponent('100%'), throwsArgumentError);
     });
+
+    test('decode rejects truncated UTF-8', () {
+      // %E4%B8 is half of a three-byte sequence — Uri.decodeComponent
+      // throws FormatException here, not ArgumentError.
+      expect(() => urlDecodeComponent('%E4%B8'), throwsFormatException);
+    });
   });
 
   group('json', () {
@@ -150,7 +156,19 @@ void main() {
 
     test('parses rgb() and rgba()', () {
       expect(parseColor('rgb(255, 128, 0)'), const RgbColor(255, 128, 0));
-      expect(parseColor('rgba(255, 128, 0, 0.5)'), const RgbColor(255, 128, 0));
+      expect(parseColor('rgba(255, 128, 0, 1)'), const RgbColor(255, 128, 0));
+    });
+
+    test('parses hsl() and hsla()', () {
+      expect(parseColor('hsl(30, 100%, 50%)'), const RgbColor(255, 128, 0));
+      expect(parseColor('hsl(240, 100%, 50%)'), const RgbColor(0, 0, 255));
+      expect(parseColor('hsla(0, 100%, 50%, 1)'), const RgbColor(255, 0, 0));
+    });
+
+    test('rejects alpha below 1 instead of dropping it', () {
+      expect(parseColor('rgba(255, 0, 0, 0.5)'), isNull);
+      expect(parseColor('hsla(0, 100%, 50%, 0.5)'), isNull);
+      expect(parseColor('rgba(255, 0, 0, banana)'), isNull);
     });
 
     test('rejects out-of-range and malformed', () {
@@ -165,6 +183,8 @@ void main() {
       expect(colorToHex(color), '#ff8000');
       expect(colorToRgb(color), 'rgb(255, 128, 0)');
       expect(colorToHsl(color), 'hsl(30, 100.0%, 50.0%)');
+      // The tool's own HSL output must parse back to the same colour.
+      expect(parseColor(colorToHsl(color)), color);
     });
 
     test('greys have zero saturation', () {
@@ -264,6 +284,20 @@ void main() {
 
     test('a malformed pattern reports FormatException', () async {
       await expectLater(() => regexScan('(', 'x'), throwsFormatException);
+    });
+
+    test('flags reach the isolate', () async {
+      // Without multiLine, ^b cannot match the second line; without dotAll,
+      // . cannot cross the newline.
+      const text = 'a\nb';
+      expect((await regexScan('^b', text)).total, 0);
+      expect((await regexScan('^b', text, multiLine: true)).total, 1);
+      expect((await regexScan('a.b', text)).total, 0);
+      expect((await regexScan('a.b', text, dotAll: true)).total, 1);
+      expect(
+        (await regexScan('A', 'a', caseSensitive: false, unicode: true)).total,
+        1,
+      );
     });
 
     test('a catastrophic pattern is killed at the timeout', () async {

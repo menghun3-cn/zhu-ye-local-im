@@ -2521,6 +2521,24 @@ abstract class AppLocalizations {
   /// **'Case sensitive'**
   String get devtoolsRegexCaseSensitive;
 
+  /// No description provided for @devtoolsRegexMultiLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Multi-line'**
+  String get devtoolsRegexMultiLine;
+
+  /// No description provided for @devtoolsRegexDotAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Dot matches newline'**
+  String get devtoolsRegexDotAll;
+
+  /// No description provided for @devtoolsRegexUnicode.
+  ///
+  /// In en, this message translates to:
+  /// **'Unicode'**
+  String get devtoolsRegexUnicode;
+
   /// No description provided for @devtoolsRegexMatchCount.
   ///
   /// In en, this message translates to:
@@ -2593,11 +2611,41 @@ abstract class AppLocalizations {
   /// **'Copy failed'**
   String get devtoolsCopyFailed;
 
-  /// No description provided for @devtoolsErrorInvalid.
+  /// No description provided for @devtoolsOutputTruncated.
   ///
   /// In en, this message translates to:
-  /// **'Invalid input: {detail}'**
-  String devtoolsErrorInvalid(String detail);
+  /// **'Output truncated for display — copy for the full text'**
+  String get devtoolsOutputTruncated;
+
+  /// No description provided for @devtoolsErrorNotBase64.
+  ///
+  /// In en, this message translates to:
+  /// **'Not valid Base64'**
+  String get devtoolsErrorNotBase64;
+
+  /// No description provided for @devtoolsErrorBadUrlEncoding.
+  ///
+  /// In en, this message translates to:
+  /// **'Not valid URL encoding'**
+  String get devtoolsErrorBadUrlEncoding;
+
+  /// No description provided for @devtoolsErrorNotJson.
+  ///
+  /// In en, this message translates to:
+  /// **'Not valid JSON'**
+  String get devtoolsErrorNotJson;
+
+  /// No description provided for @devtoolsErrorBadPattern.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid regular expression'**
+  String get devtoolsErrorBadPattern;
+
+  /// No description provided for @devtoolsErrorPasswordOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'These options cannot produce a password'**
+  String get devtoolsErrorPasswordOptions;
 
   /// No description provided for @settingsBubbles.
   ///

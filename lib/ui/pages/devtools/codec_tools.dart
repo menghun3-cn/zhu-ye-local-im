@@ -47,10 +47,10 @@ class _Base64ToolState extends State<Base64Tool> {
         _output = _encode ? base64EncodeText(input) : base64DecodeText(input);
         _error = null;
       });
-    } on FormatException catch (e) {
+    } on FormatException {
       setState(() {
         _output = '';
-        _error = AppLocalizations.of(context).devtoolsErrorInvalid(e.message);
+        _error = AppLocalizations.of(context).devtoolsErrorNotBase64;
       });
     }
   }
@@ -116,6 +116,8 @@ class _UrlCodecToolState extends State<UrlCodecTool> {
       });
       return;
     }
+    // `Uri.decodeComponent` throws ArgumentError for a bad `%` escape and
+    // FormatException for truncated UTF-8 — both mean "not valid input".
     try {
       setState(() {
         _output = _encode
@@ -123,11 +125,15 @@ class _UrlCodecToolState extends State<UrlCodecTool> {
             : urlDecodeComponent(input);
         _error = null;
       });
-    } on ArgumentError catch (e) {
+    } on ArgumentError {
       setState(() {
         _output = '';
-        _error = AppLocalizations.of(context)
-            .devtoolsErrorInvalid(e.message?.toString() ?? e.toString());
+        _error = AppLocalizations.of(context).devtoolsErrorBadUrlEncoding;
+      });
+    } on FormatException {
+      setState(() {
+        _output = '';
+        _error = AppLocalizations.of(context).devtoolsErrorBadUrlEncoding;
       });
     }
   }
@@ -198,10 +204,10 @@ class _JsonToolState extends State<JsonTool> {
         _output = _minify ? jsonMinify(input) : jsonFormat(input);
         _error = null;
       });
-    } on FormatException catch (e) {
+    } on FormatException {
       setState(() {
         _output = '';
-        _error = AppLocalizations.of(context).devtoolsErrorInvalid(e.message);
+        _error = AppLocalizations.of(context).devtoolsErrorNotJson;
       });
     }
   }

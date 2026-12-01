@@ -600,6 +600,9 @@
   "devtoolsRegexPattern": "Pattern",
   "devtoolsRegexTestText": "Text to test",
   "devtoolsRegexCaseSensitive": "Case sensitive",
+  "devtoolsRegexMultiLine": "Multi-line",
+  "devtoolsRegexDotAll": "Dot matches newline",
+  "devtoolsRegexUnicode": "Unicode",
   "devtoolsRegexMatchCount": "{count} matches",
   "@devtoolsRegexMatchCount": {
     "placeholders": { "count": { "type": "int" } }
@@ -615,10 +618,12 @@
   "devtoolsRegexTimedOut": "The pattern took too long — try a simpler one",
   "devtoolsRegexTruncated": "Only the first matches are shown",
   "devtoolsCopyFailed": "Copy failed",
-  "devtoolsErrorInvalid": "Invalid input: {detail}",
-  "@devtoolsErrorInvalid": {
-    "placeholders": { "detail": { "type": "String" } }
-  },
+  "devtoolsOutputTruncated": "Output truncated for display — copy for the full text",
+  "devtoolsErrorNotBase64": "Not valid Base64",
+  "devtoolsErrorBadUrlEncoding": "Not valid URL encoding",
+  "devtoolsErrorNotJson": "Not valid JSON",
+  "devtoolsErrorBadPattern": "Invalid regular expression",
+  "devtoolsErrorPasswordOptions": "These options cannot produce a password",
 
   "settingsBubbles": "Message bubbles",
   "bubbleSkinMine": "Bubbles I send",

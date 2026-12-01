@@ -76,11 +76,14 @@ class _RegexToolState extends State<RegexTool> {
   final _patternController = TextEditingController();
   final _textController = TextEditingController();
   bool _caseSensitive = true;
+  bool _multiLine = false;
+  bool _dotAll = false;
+  bool _unicode = false;
   RegexScan? _scanResult;
   String? _error;
 
   /// Which scan the state belongs to. A keystroke during a slow scan starts
-  /// a new one, and only the newest may write its result 鈥?an old isolate's
+  /// a new one, and only the newest may write its result — an old isolate's
   /// late answer must not overwrite fresher input.
   int _run = 0;
 
@@ -101,7 +104,17 @@ class _RegexToolState extends State<RegexTool> {
       });
       return;
     }
-    unawaited(_scan(pattern, _textController.text, _caseSensitive, run));
+    unawaited(
+      _scan(
+        pattern,
+        _textController.text,
+        _caseSensitive,
+        _multiLine,
+        _dotAll,
+        _unicode,
+        run,
+      ),
+    );
   }
 
   /// Runs one guarded scan; [run] identifies it so a stale answer cannot
@@ -110,6 +123,9 @@ class _RegexToolState extends State<RegexTool> {
     String pattern,
     String text,
     bool caseSensitive,
+    bool multiLine,
+    bool dotAll,
+    bool unicode,
     int run,
   ) async {
     try {
@@ -117,17 +133,20 @@ class _RegexToolState extends State<RegexTool> {
         pattern,
         text,
         caseSensitive: caseSensitive,
+        multiLine: multiLine,
+        dotAll: dotAll,
+        unicode: unicode,
       );
       if (!mounted || run != _run) return;
       setState(() {
         _scanResult = result;
         _error = null;
       });
-    } on FormatException catch (e) {
+    } on FormatException {
       if (!mounted || run != _run) return;
       setState(() {
         _scanResult = null;
-        _error = AppLocalizations.of(context).devtoolsErrorInvalid(e.message);
+        _error = AppLocalizations.of(context).devtoolsErrorBadPattern;
       });
     } on TimeoutException {
       if (!mounted || run != _run) return;
@@ -153,13 +172,38 @@ class _RegexToolState extends State<RegexTool> {
           onChanged: (_) => _recompute(),
         ),
         const SizedBox(height: WeChat.sectionGap),
-        Row(
+        Wrap(
+          spacing: 8,
           children: [
             FilterChip(
               label: Text(l10n.devtoolsRegexCaseSensitive),
               selected: _caseSensitive,
               onSelected: (value) {
                 setState(() => _caseSensitive = value);
+                _recompute();
+              },
+            ),
+            FilterChip(
+              label: Text(l10n.devtoolsRegexMultiLine),
+              selected: _multiLine,
+              onSelected: (value) {
+                setState(() => _multiLine = value);
+                _recompute();
+              },
+            ),
+            FilterChip(
+              label: Text(l10n.devtoolsRegexDotAll),
+              selected: _dotAll,
+              onSelected: (value) {
+                setState(() => _dotAll = value);
+                _recompute();
+              },
+            ),
+            FilterChip(
+              label: Text(l10n.devtoolsRegexUnicode),
+              selected: _unicode,
+              onSelected: (value) {
+                setState(() => _unicode = value);
                 _recompute();
               },
             ),

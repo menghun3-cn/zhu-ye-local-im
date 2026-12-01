@@ -261,11 +261,10 @@ class _PasswordToolState extends State<PasswordTool> {
         );
         _error = null;
       });
-    } on ArgumentError catch (e) {
+    } on ArgumentError {
       setState(() {
         _password = '';
-        _error = AppLocalizations.of(context)
-            .devtoolsErrorInvalid(e.message?.toString() ?? e.toString());
+        _error = AppLocalizations.of(context).devtoolsErrorPasswordOptions;
       });
     }
   }

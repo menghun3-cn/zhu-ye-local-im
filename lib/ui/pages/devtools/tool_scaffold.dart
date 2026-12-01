@@ -143,11 +143,28 @@ class DevToolOutput extends StatelessWidget {
   /// An extra widget on the label row —today only the colour tool's preview.
   final Widget? trailing;
 
+  /// How much of [text] is rendered. A `SelectableText` has no layout
+  /// budget of its own: a single-line 256 KiB Base64 result is ~350k
+  /// characters and took minutes to lay out, freezing the page. Past this
+  /// many characters only the head is shown and a hint points at the copy
+  /// button, which still copies the whole string.
+  static const int maxDisplayChars = 4000;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = WeChatColors.of(context);
     final hasText = text.isNotEmpty;
+    final truncated = text.length > maxDisplayChars;
+    var displayText = truncated ? text.substring(0, maxDisplayChars) : text;
+    // A cut that lands inside a surrogate pair would render a lone surrogate;
+    // dropping the dangling high half keeps the preview clean.
+    if (truncated && displayText.isNotEmpty) {
+      final last = displayText.codeUnitAt(displayText.length - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) {
+        displayText = displayText.substring(0, displayText.length - 1);
+      }
+    }
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(WeChat.cardPadding),
@@ -177,15 +194,20 @@ class DevToolOutput extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            if (hasText)
+            if (hasText) ...[
               SelectableText(
-                text,
+                displayText,
                 style: TextStyle(
                   fontSize: WeChat.fontSizeInput,
                   color: colors.bubbleText,
                 ),
-              )
-            else if (emptyHint != null)
+              ),
+              if (truncated)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: HintText(l10n.devtoolsOutputTruncated),
+                ),
+            ] else if (emptyHint != null)
               HintText(emptyHint!),
           ],
         ),
