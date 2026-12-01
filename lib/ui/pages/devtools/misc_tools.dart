@@ -264,7 +264,8 @@ class _PasswordToolState extends State<PasswordTool> {
     } on ArgumentError catch (e) {
       setState(() {
         _password = '';
-        _error = e.message?.toString();
+        _error = AppLocalizations.of(context)
+            .devtoolsErrorInvalid(e.message?.toString() ?? e.toString());
       });
     }
   }
@@ -299,6 +300,9 @@ class _PasswordToolState extends State<PasswordTool> {
                         divisions: 60,
                         onChanged: (value) =>
                             setState(() => _length = value.round()),
+                        // Regenerate once the drag ends rather than on every
+                        // tick — a new password per pixel is just noise.
+                        onChangeEnd: (_) => _generate(),
                       ),
                     ),
                   ],
@@ -306,25 +310,40 @@ class _PasswordToolState extends State<PasswordTool> {
                 Wrap(
                   spacing: 8,
                   children: [
+                    // Changing an option regenerates: a password generated
+                    // under the old settings sitting next to the new ones
+                    // reads as if it were made with them.
                     FilterChip(
                       label: Text(l10n.devtoolsPasswordUpper),
                       selected: _upper,
-                      onSelected: (v) => setState(() => _upper = v),
+                      onSelected: (v) {
+                        setState(() => _upper = v);
+                        _generate();
+                      },
                     ),
                     FilterChip(
                       label: Text(l10n.devtoolsPasswordLower),
                       selected: _lower,
-                      onSelected: (v) => setState(() => _lower = v),
+                      onSelected: (v) {
+                        setState(() => _lower = v);
+                        _generate();
+                      },
                     ),
                     FilterChip(
                       label: Text(l10n.devtoolsPasswordDigits),
                       selected: _digits,
-                      onSelected: (v) => setState(() => _digits = v),
+                      onSelected: (v) {
+                        setState(() => _digits = v);
+                        _generate();
+                      },
                     ),
                     FilterChip(
                       label: Text(l10n.devtoolsPasswordSymbols),
                       selected: _symbols,
-                      onSelected: (v) => setState(() => _symbols = v),
+                      onSelected: (v) {
+                        setState(() => _symbols = v);
+                        _generate();
+                      },
                     ),
                   ],
                 ),

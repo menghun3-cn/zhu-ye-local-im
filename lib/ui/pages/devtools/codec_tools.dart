@@ -50,7 +50,7 @@ class _Base64ToolState extends State<Base64Tool> {
     } on FormatException catch (e) {
       setState(() {
         _output = '';
-        _error = e.message;
+        _error = AppLocalizations.of(context).devtoolsErrorInvalid(e.message);
       });
     }
   }
@@ -126,7 +126,8 @@ class _UrlCodecToolState extends State<UrlCodecTool> {
     } on ArgumentError catch (e) {
       setState(() {
         _output = '';
-        _error = e.message?.toString();
+        _error = AppLocalizations.of(context)
+            .devtoolsErrorInvalid(e.message?.toString() ?? e.toString());
       });
     }
   }
@@ -200,7 +201,7 @@ class _JsonToolState extends State<JsonTool> {
     } on FormatException catch (e) {
       setState(() {
         _output = '';
-        _error = e.message;
+        _error = AppLocalizations.of(context).devtoolsErrorInvalid(e.message);
       });
     }
   }

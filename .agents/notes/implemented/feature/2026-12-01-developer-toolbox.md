@@ -40,9 +40,23 @@ widget tree — the same split the rest of the app keeps. The UI side is one
 shared scaffold (`tool_scaffold.dart`: labelled input card, labelled
 selectable-and-copyable output card, error line, copy-to-clipboard with the
 app's top toast) and one file per tool group. Tools that transform text
-recompute on every keystroke and show parse errors inline rather than on a
-button press; generators (UUID, password) run on an explicit button because
-live regeneration would change the answer under the user's cursor.
+recompute after a 250 ms typing debounce and show parse errors inline rather
+than on a button press — the debounce exists because a transform costs tens
+of milliseconds on a megabyte of text and must not run once per keystroke.
+Generators (UUID) run on an explicit button because live regeneration would
+change the answer under the user's cursor; the password tool regenerates on
+an option change for the opposite reason — a password made under the old
+settings must not sit next to the new ones as if it were theirs.
+
+The regex tool is the one place a tool input can make the engine work
+arbitrarily hard: `(a+)+$` on thirty-one characters is seconds of CPU, and
+`RegExp` offers no way to interrupt a running match. `regexScan` therefore
+runs the match on a spawned isolate, waits with a five-second deadline, and
+`Isolate.kill`s it — `Isolate.run(...).timeout(...)` would abandon the
+result while the isolate kept burning CPU, which is the trap this design
+avoids. The same scan counts every match but keeps only the first 500, so a
+million-match pattern cannot flood the widget tree; the header still reports
+the true total.
 
 Two details worth recording. The timestamp parser decides the Unix unit by
 *magnitude* (below 10^11 seconds, below 10^14 milliseconds, else divided
@@ -86,3 +100,12 @@ tool exposes Dart's `RegExp` flags (its syntax differs from JavaScript's in
 edge cases, acceptable for a developer tool that says what it is). All tools
 are offline except none — even the deferred HTTP tester is the only one that
 would ever touch the network.
+
+One consequence worth stating plainly: copying a generated password goes
+through the system clipboard like every other copy in the app, which means
+it is mirrored to whitelisted peers while clipboard sharing is on. That is
+the product's contract — the clipboard *is* the sync surface — not a leak
+the toolbox introduced, and suppressing it for this one tool would make the
+toolbox the only place a copy silently stayed home. The copy path still
+earns its keep: a refused write reports failure rather than claiming
+success, the same rule the AI page's copy follows.

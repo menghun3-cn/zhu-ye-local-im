@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/core.dart';
@@ -74,8 +76,13 @@ class _RegexToolState extends State<RegexTool> {
   final _patternController = TextEditingController();
   final _textController = TextEditingController();
   bool _caseSensitive = true;
-  List<RegexMatch>? _matches;
+  RegexScan? _scanResult;
   String? _error;
+
+  /// Which scan the state belongs to. A keystroke during a slow scan starts
+  /// a new one, and only the newest may write its result 鈥?an old isolate's
+  /// late answer must not overwrite fresher input.
+  int _run = 0;
 
   @override
   void dispose() {
@@ -86,26 +93,47 @@ class _RegexToolState extends State<RegexTool> {
 
   void _recompute() {
     final pattern = _patternController.text;
+    final run = ++_run;
     if (pattern.isEmpty) {
       setState(() {
-        _matches = null;
+        _scanResult = null;
         _error = null;
       });
       return;
     }
+    unawaited(_scan(pattern, _textController.text, _caseSensitive, run));
+  }
+
+  /// Runs one guarded scan; [run] identifies it so a stale answer cannot
+  /// overwrite a newer one.
+  Future<void> _scan(
+    String pattern,
+    String text,
+    bool caseSensitive,
+    int run,
+  ) async {
     try {
+      final result = await regexScan(
+        pattern,
+        text,
+        caseSensitive: caseSensitive,
+      );
+      if (!mounted || run != _run) return;
       setState(() {
-        _matches = regexMatches(
-          pattern,
-          _textController.text,
-          caseSensitive: _caseSensitive,
-        );
+        _scanResult = result;
         _error = null;
       });
     } on FormatException catch (e) {
+      if (!mounted || run != _run) return;
       setState(() {
-        _matches = null;
-        _error = e.message;
+        _scanResult = null;
+        _error = AppLocalizations.of(context).devtoolsErrorInvalid(e.message);
+      });
+    } on TimeoutException {
+      if (!mounted || run != _run) return;
+      setState(() {
+        _scanResult = null;
+        _error = AppLocalizations.of(context).devtoolsRegexTimedOut;
       });
     }
   }
@@ -113,7 +141,7 @@ class _RegexToolState extends State<RegexTool> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final matches = _matches;
+    final scan = _scanResult;
     return ListView(
       padding: WeChat.pagePadding,
       children: [
@@ -146,7 +174,7 @@ class _RegexToolState extends State<RegexTool> {
           onChanged: (_) => _recompute(),
         ),
         if (_error != null) DevToolError(_error!),
-        if (matches != null) ...[
+        if (scan != null) ...[
           const SizedBox(height: WeChat.sectionGap),
           Card(
             child: Padding(
@@ -155,7 +183,7 @@ class _RegexToolState extends State<RegexTool> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    l10n.devtoolsRegexMatchCount(matches.length),
+                    l10n.devtoolsRegexMatchCount(scan.total),
                     style: TextStyle(
                       fontSize: WeChat.fontSizeMeta,
                       fontWeight: FontWeight.w600,
@@ -163,10 +191,15 @@ class _RegexToolState extends State<RegexTool> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  if (matches.isEmpty)
+                  if (scan.matches.isEmpty)
                     HintText(l10n.devtoolsRegexNoMatches)
-                  else
-                    for (final match in matches)
+                  else ...[
+                    if (scan.truncated)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: HintText(l10n.devtoolsRegexTruncated),
+                      ),
+                    for (final match in scan.matches)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: SelectableText(
@@ -177,6 +210,7 @@ class _RegexToolState extends State<RegexTool> {
                           ),
                         ),
                       ),
+                  ],
                 ],
               ),
             ),

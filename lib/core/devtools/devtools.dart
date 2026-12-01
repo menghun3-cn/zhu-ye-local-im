@@ -7,7 +7,9 @@
 /// method would be a bug a widget test could only catch by rendering it.
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -372,6 +374,10 @@ class RegexMatch {
 /// Throws whatever [RegExp] throws on a malformed pattern — the tool shows
 /// that message verbatim, because "missing closing parenthesis" is more use
 /// to a developer than a generic "invalid".
+///
+/// Synchronous and unbounded: fine for tests and small inputs, but a
+/// catastrophic-backtracking pattern or a huge match count will stall or
+/// flood the caller. UI code should use [regexScan] instead.
 List<RegexMatch> regexMatches(
   String pattern,
   String text, {
@@ -393,4 +399,112 @@ List<RegexMatch> regexMatches(
         for (var i = 1; i <= match.groupCount; i++) match.group(i),
       ]),
   ];
+}
+
+/// The outcome of a [regexScan]: how many matches exist and the first
+/// [maxKeep] of them.
+class RegexScan {
+  const RegexScan({
+    required this.total,
+    required this.matches,
+    required this.truncated,
+  });
+
+  /// Every match the pattern has in the text, including ones past the cap.
+  final int total;
+
+  /// At most [regexScan]'s `maxKeep` matches, in order.
+  final List<RegexMatch> matches;
+
+  /// Whether [total] exceeds [matches]' length.
+  final bool truncated;
+}
+
+/// How many matches [regexScan] keeps by default. Enough to fill the screen
+/// several times over; the total count still reports the real number.
+const int regexScanMaxKeep = 500;
+
+/// Runs [regexMatches]-style matching on a separate isolate, kills it when
+/// [timeout] elapses, and caps the kept matches at [maxKeep].
+///
+/// A regular expression is the one tool input that can make the engine work
+/// arbitrarily hard — `(a+)+$` on thirty-one characters is seconds of pure
+/// CPU — and `RegExp` offers no way to interrupt a running match. The only
+/// honest bound is another isolate: the scan runs there, the caller waits
+/// with a deadline, and [Isolate.kill] is what actually stops the work.
+/// `Isolate.run(...).timeout(...)` would *not* do — the timeout abandons the
+/// result but the isolate keeps burning CPU behind it.
+///
+/// Throws [FormatException] for a malformed pattern (the worker reports the
+/// `RegExp` error verbatim) and [TimeoutException] when the scan outlives
+/// [timeout].
+Future<RegexScan> regexScan(
+  String pattern,
+  String text, {
+  bool caseSensitive = true,
+  Duration timeout = const Duration(seconds: 5),
+  int maxKeep = regexScanMaxKeep,
+}) async {
+  final port = ReceivePort();
+  final isolate = await Isolate.spawn(_regexScanWorker, [
+    pattern,
+    text,
+    caseSensitive,
+    maxKeep,
+    port.sendPort,
+  ]);
+  try {
+    final reply = await port.first.timeout(timeout);
+    final fields = reply as List<Object?>;
+    if (fields[0] == 'error') {
+      throw FormatException(fields[1] as String);
+    }
+    final kept = (fields[2] as List).cast<List<String?>>();
+    final matches = [
+      for (final entry in kept) RegexMatch(entry[0]!, entry.sublist(1)),
+    ];
+    final total = fields[1] as int;
+    return RegexScan(
+      total: total,
+      matches: matches,
+      truncated: total > matches.length,
+    );
+  } finally {
+    // Whether the scan finished, failed or timed out, the isolate's work is
+    // done or unwanted — killing an already-dead isolate is a no-op.
+    isolate.kill(priority: Isolate.immediate);
+    port.close();
+  }
+}
+
+/// The isolate entry point for [regexScan].
+///
+/// Everything arrives and leaves as sendable values — strings, numbers,
+/// booleans, ports and lists thereof — because a [RegexMatch] instance
+/// cannot cross an isolate boundary. The reply is `[status, …]`: `ok` carries
+/// the total count and the kept matches (each a flat list whose first element
+/// is the whole match and the rest its groups), `error` carries the message.
+void _regexScanWorker(List<Object?> job) {
+  final port = job[4] as SendPort;
+  final pattern = job[0] as String;
+  final text = job[1] as String;
+  final caseSensitive = job[2] as bool;
+  final maxKeep = job[3] as int;
+  try {
+    final regex = RegExp(pattern, caseSensitive: caseSensitive);
+    var total = 0;
+    final kept = <List<String?>>[];
+    for (final match in regex.allMatches(text)) {
+      total++;
+      if (kept.length < maxKeep) {
+        kept.add([
+          match.group(0)!,
+          for (var i = 1; i <= match.groupCount; i++) match.group(i),
+        ]);
+      }
+    }
+    port.send(['ok', total, kept]);
+  } on Object catch (e) {
+    port.send(['error', e.toString()]);
+  }
 }

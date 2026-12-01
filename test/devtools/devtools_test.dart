@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:local_transfer/core/core.dart';
@@ -242,6 +243,40 @@ void main() {
 
     test('a malformed pattern throws', () {
       expect(() => regexMatches('(', 'x'), throwsFormatException);
+    });
+  });
+
+  group('regexScan', () {
+    test('finds matches with groups on the isolate', () async {
+      final scan = await regexScan(r'(\d+)-(\d+)', '1-2 and 33-44');
+      expect(scan.total, 2);
+      expect(scan.truncated, isFalse);
+      expect(scan.matches.first.text, '1-2');
+      expect(scan.matches.first.groups, ['1', '2']);
+    });
+
+    test('counts every match but keeps only maxKeep', () async {
+      final scan = await regexScan('a', 'a' * 20, maxKeep: 5);
+      expect(scan.total, 20);
+      expect(scan.matches, hasLength(5));
+      expect(scan.truncated, isTrue);
+    });
+
+    test('a malformed pattern reports FormatException', () async {
+      await expectLater(() => regexScan('(', 'x'), throwsFormatException);
+    });
+
+    test('a catastrophic pattern is killed at the timeout', () async {
+      // (a+)+$ on 30 a's and a bang is the classic ReDoS input: without the
+      // isolate this would hang the test runner itself.
+      await expectLater(
+        () => regexScan(
+          '(a+)+\$',
+          'a' * 30 + '!',
+          timeout: const Duration(milliseconds: 500),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
     });
   });
 }

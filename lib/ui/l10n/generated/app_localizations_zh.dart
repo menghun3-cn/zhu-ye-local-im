@@ -1404,6 +1404,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsQrTooLong => '内容过长，无法生成二维码——请缩短文本';
 
   @override
+  String get devtoolsRegexTimedOut => '表达式耗时过长——请换一个更简单的';
+
+  @override
+  String get devtoolsRegexTruncated => '仅显示前若干条匹配';
+
+  @override
+  String get devtoolsCopyFailed => '复制失败';
+
+  @override
+  String devtoolsErrorInvalid(String detail) {
+    return '输入无效：$detail';
+  }
+
+  @override
   String get settingsBubbles => '消息气泡';
 
   @override

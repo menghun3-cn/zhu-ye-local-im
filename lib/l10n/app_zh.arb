@@ -435,6 +435,10 @@
   "devtoolsStatsBytes": "字节数（UTF-8）",
   "devtoolsQrHint": "用手机相机扫码打开",
   "devtoolsQrTooLong": "内容过长，无法生成二维码——请缩短文本",
+  "devtoolsRegexTimedOut": "表达式耗时过长——请换一个更简单的",
+  "devtoolsRegexTruncated": "仅显示前若干条匹配",
+  "devtoolsCopyFailed": "复制失败",
+  "devtoolsErrorInvalid": "输入无效：{detail}",
 
   "settingsBubbles": "消息气泡",
   "bubbleSkinMine": "我发出的气泡",

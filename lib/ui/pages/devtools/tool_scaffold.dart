@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -15,7 +17,7 @@ import '../../widgets.dart';
 /// below take strings and callbacks and nothing else.
 
 /// A labelled multiline input, styled as a card like the rest of the page.
-class DevToolInput extends StatelessWidget {
+class DevToolInput extends StatefulWidget {
   /// Shows [label] over a text field holding [controller]'s text.
   const DevToolInput({
     super.key,
@@ -42,8 +44,33 @@ class DevToolInput extends StatelessWidget {
   /// Height at which the field stops growing and scrolls.
   final int maxLines;
 
-  /// Called on every edit; live tools recompute their output here.
+  /// Called on every edit, after a short debounce — live tools recompute
+  /// their output here, and a transform that costs tens of milliseconds on a
+  /// megabyte of text must not run once per keystroke.
   final ValueChanged<String>? onChanged;
+
+  @override
+  State<DevToolInput> createState() => _DevToolInputState();
+}
+
+class _DevToolInputState extends State<DevToolInput> {
+  /// How long typing must pause before [DevToolInput.onChanged] fires.
+  static const _debounce = Duration(milliseconds: 250);
+
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _onChanged(String text) {
+    final callback = widget.onChanged;
+    if (callback == null) return;
+    _timer?.cancel();
+    _timer = Timer(_debounce, () => callback(text));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +82,7 @@ class DevToolInput extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              label,
+              widget.label,
               style: TextStyle(
                 fontSize: WeChat.fontSizeMeta,
                 fontWeight: FontWeight.w600,
@@ -64,16 +91,16 @@ class DevToolInput extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             TextField(
-              controller: controller,
-              minLines: minLines,
-              maxLines: maxLines,
-              onChanged: onChanged,
+              controller: widget.controller,
+              minLines: widget.minLines,
+              maxLines: widget.maxLines,
+              onChanged: _onChanged,
               style: TextStyle(
                 fontSize: WeChat.fontSizeInput,
                 color: colors.bubbleText,
               ),
               decoration: InputDecoration(
-                hintText: hint,
+                hintText: widget.hint,
                 isDense: true,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(WeChat.controlRadius),
@@ -167,15 +194,28 @@ class DevToolOutput extends StatelessWidget {
   }
 }
 
-/// Puts [text] on the clipboard and confirms with a toast.
+/// Puts [text] on the clipboard and confirms — or reports the failure.
 ///
 /// The toast is the app's own top toast rather than a SnackBar, for the same
 /// reason every other copy in the app uses it: the confirmation should not
-/// land on the field the user is working in.
+/// land on the field the user is working in. A refused write must not claim
+/// success, the same rule `ai_page`'s copy follows: the toast names the
+/// failure instead of congratulating a copy that never happened.
 Future<void> copyDevToolText(BuildContext context, String text) async {
-  await Clipboard.setData(ClipboardData(text: text));
-  if (!context.mounted) return;
-  await TopToast.show(context, AppLocalizations.of(context).devtoolsCopied);
+  // The overlay is taken before the await: the page may be gone by the time
+  // the write answers.
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  final l10n = AppLocalizations.of(context);
+  String message;
+  try {
+    await Clipboard.setData(ClipboardData(text: text));
+    message = l10n.devtoolsCopied;
+  } on Object {
+    message = l10n.devtoolsCopyFailed;
+  }
+  if (overlay != null) {
+    await TopToast.showIn(overlay, message);
+  }
 }
 
 /// An error line under an output card, shown only when there is one.

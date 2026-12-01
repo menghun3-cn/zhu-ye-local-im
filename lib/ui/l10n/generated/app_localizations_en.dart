@@ -1474,6 +1474,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsQrTooLong => 'Too long for a QR code — shorten the text';
 
   @override
+  String get devtoolsRegexTimedOut =>
+      'The pattern took too long — try a simpler one';
+
+  @override
+  String get devtoolsRegexTruncated => 'Only the first matches are shown';
+
+  @override
+  String get devtoolsCopyFailed => 'Copy failed';
+
+  @override
+  String devtoolsErrorInvalid(String detail) {
+    return 'Invalid input: $detail';
+  }
+
+  @override
   String get settingsBubbles => 'Message bubbles';
 
   @override

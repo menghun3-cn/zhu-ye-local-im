@@ -2575,6 +2575,30 @@ abstract class AppLocalizations {
   /// **'Too long for a QR code — shorten the text'**
   String get devtoolsQrTooLong;
 
+  /// No description provided for @devtoolsRegexTimedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'The pattern took too long — try a simpler one'**
+  String get devtoolsRegexTimedOut;
+
+  /// No description provided for @devtoolsRegexTruncated.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the first matches are shown'**
+  String get devtoolsRegexTruncated;
+
+  /// No description provided for @devtoolsCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy failed'**
+  String get devtoolsCopyFailed;
+
+  /// No description provided for @devtoolsErrorInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid input: {detail}'**
+  String devtoolsErrorInvalid(String detail);
+
   /// No description provided for @settingsBubbles.
   ///
   /// In en, this message translates to:

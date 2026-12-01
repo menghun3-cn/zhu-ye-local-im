@@ -612,6 +612,13 @@
   "devtoolsStatsBytes": "Bytes (UTF-8)",
   "devtoolsQrHint": "Scan with a phone camera to open",
   "devtoolsQrTooLong": "Too long for a QR code — shorten the text",
+  "devtoolsRegexTimedOut": "The pattern took too long — try a simpler one",
+  "devtoolsRegexTruncated": "Only the first matches are shown",
+  "devtoolsCopyFailed": "Copy failed",
+  "devtoolsErrorInvalid": "Invalid input: {detail}",
+  "@devtoolsErrorInvalid": {
+    "placeholders": { "detail": { "type": "String" } }
+  },
 
   "settingsBubbles": "Message bubbles",
   "bubbleSkinMine": "Bubbles I send",
