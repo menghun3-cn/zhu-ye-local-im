@@ -176,18 +176,20 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
 
   Widget _buildList(AppLocalizations l10n) {
     final tools = _tools(l10n);
-    return ListView(
+    return GridView.builder(
       padding: WeChat.pagePadding,
-      children: [
-        for (var i = 0; i < tools.length; i++) ...[
-          if (i > 0) const SizedBox(height: WeChat.sectionGap),
-          _ToolTile(
-            icon: tools[i].icon,
-            title: tools[i].title,
-            onTap: () => _setOpen(i),
-          ),
-        ],
-      ],
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 170,
+        mainAxisSpacing: WeChat.sectionGap,
+        crossAxisSpacing: WeChat.sectionGap,
+        childAspectRatio: 1.7,
+      ),
+      itemCount: tools.length,
+      itemBuilder: (context, i) => _ToolCard(
+        icon: tools[i].icon,
+        title: tools[i].title,
+        onTap: () => _setOpen(i),
+      ),
     );
   }
 }
@@ -241,9 +243,9 @@ class _ToolHeader extends StatelessWidget {
   }
 }
 
-/// One row of the tool list: icon, name, chevron.
-class _ToolTile extends StatelessWidget {
-  const _ToolTile({
+/// One cell of the tool grid: icon above name, like an app launcher.
+class _ToolCard extends StatelessWidget {
+  const _ToolCard({
     required this.icon,
     required this.title,
     required this.onTap,
@@ -257,6 +259,7 @@ class _ToolTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = WeChatColors.of(context);
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(WeChat.cardRadius),
@@ -265,21 +268,22 @@ class _ToolTile extends StatelessWidget {
             horizontal: WeChat.cardPadding,
             vertical: 14,
           ),
-          child: Row(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 22, color: colors.bubbleText),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: WeChat.fontSizeLabel,
-                    fontWeight: FontWeight.w500,
-                    color: colors.bubbleText,
-                  ),
+              Icon(icon, size: 30, color: colors.brandStrong),
+              const SizedBox(height: 8),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: WeChat.fontSizeMeta,
+                  fontWeight: FontWeight.w500,
+                  color: colors.bubbleText,
                 ),
               ),
-              Icon(Icons.chevron_right, size: 20, color: colors.secondaryText),
             ],
           ),
         ),
