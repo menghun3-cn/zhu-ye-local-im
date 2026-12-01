@@ -14,6 +14,7 @@ import '../wechat/theme.dart';
 import '../widgets.dart';
 import 'about_page.dart';
 import 'clipboard_page.dart';
+import 'devtools/devtools_page.dart';
 import 'devices_page.dart';
 import 'screenshot_page.dart';
 import 'settings_page.dart';
@@ -26,6 +27,7 @@ enum _SubPage {
   devices,
   clipboard,
   screenshot,
+  devtools,
   settings,
   troubleshooting,
   about,
@@ -225,6 +227,13 @@ class _MyPageState extends State<MyPage> {
         ],
         const SizedBox(height: WeChat.sectionGap),
         _MyCard(
+          icon: Icons.build_outlined,
+          title: l10n.myCardDevTools,
+          summary: l10n.myCardDevToolsSummary,
+          onTap: () => _openSubPage(_SubPage.devtools),
+        ),
+        const SizedBox(height: WeChat.sectionGap),
+        _MyCard(
           icon: Icons.settings_outlined,
           title: l10n.myCardSettings,
           // The folder that would actually be used, not only the one the user
@@ -290,6 +299,12 @@ class _MyPageState extends State<MyPage> {
         children: [
           SubPageHeader(title: l10n.myCardScreenshot, onBack: _closeSubPage),
           const Expanded(child: ScreenshotPage()),
+        ],
+      ),
+      _SubPage.devtools => Column(
+        children: [
+          SubPageHeader(title: l10n.devtoolsTitle, onBack: _closeSubPage),
+          const Expanded(child: DevtoolsPage()),
         ],
       ),
       _SubPage.settings => Column(

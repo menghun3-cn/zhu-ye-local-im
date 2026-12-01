@@ -1,0 +1,202 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../l10n/generated/app_localizations.dart';
+import '../../top_toast.dart';
+import '../../wechat/theme.dart';
+import '../../widgets.dart';
+
+/// The pieces every developer-toolbox tool is built from.
+///
+/// A tool is almost always the same shape —a labelled input, a labelled
+/// output, and a way to copy the result —so the shape lives here once
+/// rather than eleven slightly different times. What differs between tools
+/// is only the transformation between the two, which is why the widgets
+/// below take strings and callbacks and nothing else.
+
+/// A labelled multiline input, styled as a card like the rest of the page.
+class DevToolInput extends StatelessWidget {
+  /// Shows [label] over a text field holding [controller]'s text.
+  const DevToolInput({
+    super.key,
+    required this.label,
+    required this.controller,
+    this.hint,
+    this.minLines = 3,
+    this.maxLines = 8,
+    this.onChanged,
+  });
+
+  /// What the field is for, e.g. "Input".
+  final String label;
+
+  /// The field's text.
+  final TextEditingController controller;
+
+  /// Placeholder shown while the field is empty.
+  final String? hint;
+
+  /// Smallest height in lines.
+  final int minLines;
+
+  /// Height at which the field stops growing and scrolls.
+  final int maxLines;
+
+  /// Called on every edit; live tools recompute their output here.
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = WeChatColors.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(WeChat.cardPadding),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: WeChat.fontSizeMeta,
+                fontWeight: FontWeight.w600,
+                color: colors.secondaryText,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: controller,
+              minLines: minLines,
+              maxLines: maxLines,
+              onChanged: onChanged,
+              style: TextStyle(
+                fontSize: WeChat.fontSizeInput,
+                color: colors.bubbleText,
+              ),
+              decoration: InputDecoration(
+                hintText: hint,
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(WeChat.controlRadius),
+                  borderSide: BorderSide(color: colors.borderStrong),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A labelled, selectable, copyable output area.
+///
+/// [text] is shown verbatim and can be selected; the copy button puts the
+/// whole of it on the clipboard and confirms with a toast. An empty [text]
+/// shows [emptyHint] instead, so a tool that has nothing to say yet says so
+/// rather than showing a blank box.
+class DevToolOutput extends StatelessWidget {
+  /// Shows [label] over [text], with a copy button when [text] is non-empty.
+  const DevToolOutput({
+    super.key,
+    required this.label,
+    required this.text,
+    this.emptyHint,
+    this.trailing,
+  });
+
+  /// What the output is, e.g. "Output".
+  final String label;
+
+  /// The result text. Empty means "nothing yet".
+  final String text;
+
+  /// What to show while [text] is empty; defaults to nothing rendered.
+  final String? emptyHint;
+
+  /// An extra widget on the label row —today only the colour tool's preview.
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = WeChatColors.of(context);
+    final hasText = text.isNotEmpty;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(WeChat.cardPadding),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: WeChat.fontSizeMeta,
+                      fontWeight: FontWeight.w600,
+                      color: colors.secondaryText,
+                    ),
+                  ),
+                ),
+                ?trailing,
+                if (hasText)
+                  IconButton(
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    tooltip: l10n.copySelection,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => copyDevToolText(context, text),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (hasText)
+              SelectableText(
+                text,
+                style: TextStyle(
+                  fontSize: WeChat.fontSizeInput,
+                  color: colors.bubbleText,
+                ),
+              )
+            else if (emptyHint != null)
+              HintText(emptyHint!),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Puts [text] on the clipboard and confirms with a toast.
+///
+/// The toast is the app's own top toast rather than a SnackBar, for the same
+/// reason every other copy in the app uses it: the confirmation should not
+/// land on the field the user is working in.
+Future<void> copyDevToolText(BuildContext context, String text) async {
+  await Clipboard.setData(ClipboardData(text: text));
+  if (!context.mounted) return;
+  await TopToast.show(context, AppLocalizations.of(context).devtoolsCopied);
+}
+
+/// An error line under an output card, shown only when there is one.
+class DevToolError extends StatelessWidget {
+  /// Shows [message] in the danger colour.
+  const DevToolError(this.message, {super.key});
+
+  /// What went wrong, already formatted for reading.
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(
+        message,
+        style: TextStyle(
+          fontSize: WeChat.fontSizeMeta,
+          color: WeChatColors.of(context).danger,
+        ),
+      ),
+    );
+  }
+}

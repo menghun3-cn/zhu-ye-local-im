@@ -1,0 +1,396 @@
+/// The pure half of the developer toolbox: every transformation the tools
+/// page offers, with no Flutter anywhere near it.
+///
+/// The split is the same one the rest of the app keeps — `lib/ui` draws and
+/// `lib/core` decides — and it is what lets `dart test` cover these functions
+/// on a machine that cannot pump a widget. A codec that threw inside a build
+/// method would be a bug a widget test could only catch by rendering it.
+library;
+
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+// ------------------------------------------------------------------ Base64
+
+/// UTF-8 text to standard Base64, the alphabet with padding.
+String base64EncodeText(String text) => base64Encode(utf8.encode(text));
+
+/// Base64 back to UTF-8 text.
+///
+/// Throws [FormatException] on input that is not Base64, and on Base64 that
+/// does not decode to valid UTF-8 — the second failure matters because
+/// arbitrary bytes are legal Base64 but not always legal text.
+String base64DecodeText(String encoded) {
+  final bytes = base64Decode(encoded.trim());
+  return utf8.decode(bytes, allowMalformed: false);
+}
+
+// ------------------------------------------------------------------ URL
+
+/// Percent-encodes [text] for use as a single URL component.
+///
+/// Component-wise rather than whole-URL encoding: a developer pasting
+/// `a=b&c=d` into a query value wants the `&` escaped, which is what
+/// [Uri.encodeComponent] does and `Uri.encodeFull` does not.
+String urlEncodeComponent(String text) => Uri.encodeComponent(text);
+
+/// The inverse of [urlEncodeComponent].
+///
+/// Throws [ArgumentError] on a malformed escape such as a lone `%`.
+String urlDecodeComponent(String encoded) => Uri.decodeComponent(encoded);
+
+// ------------------------------------------------------------------ JSON
+
+/// Re-serializes [input] as indented JSON.
+///
+/// Throws [FormatException] when [input] is not JSON, which is also how the
+/// tool tells "not JSON yet" apart from "formatted" — a half-typed document
+/// is an error, not an empty result.
+String jsonFormat(String input) {
+  final decoded = jsonDecode(input);
+  return const JsonEncoder.withIndent('  ').convert(decoded);
+}
+
+/// The minified form of [input].
+///
+/// Throws [FormatException] on non-JSON, same as [jsonFormat] — the two are
+/// one operation with a different encoder, and a caller that already knows
+/// the input parses should not have to handle two failure shapes.
+String jsonMinify(String input) => jsonEncode(jsonDecode(input));
+
+// ------------------------------------------------------------------ Hash
+
+/// Every digest the hash tool offers, keyed by the algorithm's display name.
+///
+/// The names are the ones a developer types into a search — `MD5`, `SHA-1` —
+/// so they are fixed strings here rather than localized: a hash algorithm is
+/// not a word that translates. A map rather than a list because the UI asks
+/// for them by name, and insertion order is the display order.
+final Map<String, Hash> hashAlgorithms = {
+  'MD5': md5,
+  'SHA-1': sha1,
+  'SHA-256': sha256,
+  'SHA-512': sha512,
+};
+
+/// The lowercase hex digest of UTF-8 [text] under [algorithm].
+String hashText(String algorithm, String text) {
+  final hash = hashAlgorithms[algorithm];
+  if (hash == null) {
+    throw ArgumentError.value(algorithm, 'algorithm', 'Unknown hash');
+  }
+  return hash.convert(utf8.encode(text)).toString();
+}
+
+/// Every offered digest of [text], in [hashAlgorithms] order.
+Map<String, String> hashAll(String text) => {
+  for (final entry in hashAlgorithms.entries)
+    entry.key: entry.value.convert(utf8.encode(text)).toString(),
+};
+
+// ------------------------------------------------------------------ UUID
+
+final Random _secureRandom = Random.secure();
+
+/// A random RFC 4122 version-4 UUID, formatted
+/// `xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`.
+///
+/// [Random.secure] rather than [Random]: a UUID used as an idempotency key
+/// or a temp name must not be guessable from the seed.
+String uuidV4() {
+  final bytes = Uint8List(16);
+  for (var i = 0; i < bytes.length; i++) {
+    bytes[i] = _secureRandom.nextInt(256);
+  }
+  // Version 4 in the high nibble of byte 6, and the RFC 4122 variant
+  // (10xx) in the top two bits of byte 8 — without these the string looks
+  // like a UUID but is not one to anything that validates it.
+  bytes[6] = (bytes[6] & 0x0F) | 0x40;
+  bytes[8] = (bytes[8] & 0x3F) | 0x80;
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+      '${hex.substring(20)}';
+}
+
+// ------------------------------------------------------------------ Time
+
+/// The different renderings of one instant the timestamp tool shows.
+class TimestampConversion {
+  const TimestampConversion(this.moment);
+
+  /// The instant, in UTC.
+  final DateTime moment;
+
+  /// Seconds since the Unix epoch.
+  int get unixSeconds => moment.millisecondsSinceEpoch ~/ 1000;
+
+  /// Milliseconds since the Unix epoch.
+  int get unixMillis => moment.millisecondsSinceEpoch;
+
+  /// ISO 8601 in UTC, e.g. `2026-12-01T02:30:00.000Z`.
+  String get isoUtc => moment.toUtc().toIso8601String();
+
+  /// ISO 8601 in the device's local zone, e.g. `2026-12-01T10:30:00.000+08:00`.
+  String get isoLocal => moment.toLocal().toIso8601String();
+}
+
+/// Reads [input] as a timestamp and returns the instant it names, or null
+/// when it is neither a Unix timestamp nor an ISO 8601 date-time.
+///
+/// All digits mean Unix time, and the unit is decided by magnitude — the
+/// convention every online converter documents: below 10^11 is seconds,
+/// below 10^14 is milliseconds, anything larger is divided down by 1000
+/// until it is. Magnitude rather than digit count so that leading zeros
+/// cannot change the answer. Anything else goes to [DateTime.tryParse].
+/// Null covers both "not a timestamp" and "out of range", because to the
+/// user typing `2026-` both mean the same thing: keep typing.
+DateTime? parseTimestamp(String input) {
+  final trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+  if (RegExp(r'^-?\d+$').hasMatch(trimmed)) {
+    final parsed = int.tryParse(trimmed);
+    if (parsed == null) return null;
+    final magnitude = parsed.abs();
+    int millis;
+    if (magnitude < 100000000000) {
+      millis = parsed * 1000;
+    } else if (magnitude < 100000000000000) {
+      millis = parsed;
+    } else {
+      // Microseconds or finer: divide until the value fits milliseconds,
+      // which is any magnitude below 10^14.
+      var value = parsed;
+      while (value.abs() >= 100000000000000) {
+        value ~/= 1000;
+      }
+      millis = value;
+    }
+    try {
+      return DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+    } on Object {
+      return null;
+    }
+  }
+  final parsed = DateTime.tryParse(trimmed);
+  return parsed?.toUtc();
+}
+
+// ------------------------------------------------------------------ Color
+
+/// An RGB colour, each channel 0–255.
+class RgbColor {
+  const RgbColor(this.r, this.g, this.b);
+
+  final int r;
+  final int g;
+  final int b;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RgbColor && other.r == r && other.g == g && other.b == b;
+
+  @override
+  int get hashCode => Object.hash(r, g, b);
+}
+
+/// Parses [input] as `#rgb`, `#rrggbb`, `rgb(r, g, b)` or `rgba(r, g, b, a)`.
+///
+/// Returns null rather than throwing: the tool shows the input's own hint
+/// until it parses, and a half-typed `#ff` is on its way to being a colour.
+RgbColor? parseColor(String input) {
+  final text = input.trim();
+  final hex = RegExp(r'^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$').firstMatch(text);
+  if (hex != null) {
+    var digits = hex.group(1)!;
+    if (digits.length == 3) {
+      digits = digits.split('').map((c) => '$c$c').join();
+    }
+    final value = int.parse(digits, radix: 16);
+    return RgbColor((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF);
+  }
+  final rgb = RegExp(
+    r'^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)$',
+  ).firstMatch(text);
+  if (rgb != null) {
+    final channels = [for (var i = 1; i <= 3; i++) int.parse(rgb.group(i)!)];
+    if (channels.any((c) => c > 255)) return null;
+    return RgbColor(channels[0], channels[1], channels[2]);
+  }
+  return null;
+}
+
+/// `#rrggbb`, lowercase — the form design tools and CSS both accept.
+String colorToHex(RgbColor color) =>
+    '#${color.r.toRadixString(16).padLeft(2, '0')}'
+    '${color.g.toRadixString(16).padLeft(2, '0')}'
+    '${color.b.toRadixString(16).padLeft(2, '0')}';
+
+/// `rgb(r, g, b)` with decimal channels.
+String colorToRgb(RgbColor color) => 'rgb(${color.r}, ${color.g}, ${color.b})';
+
+/// `hsl(h, s%, l%)` with h in degrees and s/l as percentages.
+///
+/// The standard RGB→HSL conversion; hue is rounded to a whole degree and
+/// saturation/lightness to one decimal, which is as precise as the format
+/// is ever written.
+String colorToHsl(RgbColor color) {
+  final r = color.r / 255;
+  final g = color.g / 255;
+  final b = color.b / 255;
+  final hi = [r, g, b].reduce(max);
+  final lo = [r, g, b].reduce(min);
+  final l = (hi + lo) / 2;
+  if (hi == lo) return 'hsl(0, 0.0%, ${_pct(l)}%)';
+  final d = hi - lo;
+  final s = l > 0.5 ? d / (2 - hi - lo) : d / (hi + lo);
+  double h;
+  if (hi == r) {
+    h = (g - b) / d + (g < b ? 6 : 0);
+  } else if (hi == g) {
+    h = (b - r) / d + 2;
+  } else {
+    h = (r - g) / d + 4;
+  }
+  h *= 60;
+  return 'hsl(${h.round()}, ${_pct(s)}%, ${_pct(l)}%)';
+}
+
+String _pct(double value) => (value * 100).toStringAsFixed(1);
+
+// ------------------------------------------------------------------ Text stats
+
+/// What [analyzeText] counted.
+class TextStats {
+  const TextStats({
+    required this.characters,
+    required this.charactersNoWhitespace,
+    required this.words,
+    required this.lines,
+    required this.bytes,
+  });
+
+  /// UTF-16 code units — what a Flutter [TextField] holds.
+  final int characters;
+
+  /// Code units that are not whitespace.
+  final int charactersNoWhitespace;
+
+  /// Whitespace-separated runs — the count a "word count" means in English.
+  /// For Chinese text every character is its own run boundary only when
+  /// spaced, so this is the honest number rather than a CJK-aware guess.
+  final int words;
+
+  /// Lines, with a trailing newline not counting as an extra empty line.
+  final int lines;
+
+  /// UTF-8 bytes — what the text costs on the wire or on disk.
+  final int bytes;
+}
+
+/// Counts the things a developer asks a text about.
+TextStats analyzeText(String text) {
+  final trimmed = text.trimRight();
+  return TextStats(
+    characters: text.length,
+    charactersNoWhitespace: text.replaceAll(RegExp(r'\s'), '').length,
+    words: text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length,
+    lines: trimmed.isEmpty ? 0 : '\n'.allMatches(trimmed).length + 1,
+    bytes: utf8.encode(text).length,
+  );
+}
+
+// ------------------------------------------------------------------ Password
+
+const String passwordUppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const String passwordLowercase = 'abcdefghijklmnopqrstuvwxyz';
+const String passwordDigits = '0123456789';
+const String passwordSymbols = '!@#%^&*()-_=+[]{};:,.<>?/~';
+
+/// Generates a password of [length] characters from the character sets the
+/// caller enabled.
+///
+/// At least one character is guaranteed from each enabled set — a password
+/// that happens to contain no digit is technically valid and practically
+/// useless, and the guarantee costs one shuffle. Throws [ArgumentError] when
+/// nothing is enabled or [length] is below the number of enabled sets.
+String generatePassword({
+  int length = 16,
+  bool upper = true,
+  bool lower = true,
+  bool digits = true,
+  bool symbols = false,
+}) {
+  final sets = [
+    if (upper) passwordUppercase,
+    if (lower) passwordLowercase,
+    if (digits) passwordDigits,
+    if (symbols) passwordSymbols,
+  ];
+  if (sets.isEmpty) {
+    throw ArgumentError('At least one character set is required');
+  }
+  if (length < sets.length) {
+    throw ArgumentError('Length must be at least the number of sets');
+  }
+  final all = sets.join();
+  final chars = <int>[
+    // One guaranteed character per enabled set.
+    for (final set in sets) set.codeUnitAt(_secureRandom.nextInt(set.length)),
+  ];
+  while (chars.length < length) {
+    chars.add(all.codeUnitAt(_secureRandom.nextInt(all.length)));
+  }
+  // Fisher–Yates so the guaranteed characters are not always the prefix.
+  for (var i = chars.length - 1; i > 0; i--) {
+    final j = _secureRandom.nextInt(i + 1);
+    final tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return String.fromCharCodes(chars);
+}
+
+// ------------------------------------------------------------------ Regex
+
+/// One match of a regular expression, with its capture groups.
+class RegexMatch {
+  const RegexMatch(this.text, this.groups);
+
+  /// The whole match.
+  final String text;
+
+  /// Capture groups 1…n; a group that did not participate is null.
+  final List<String?> groups;
+}
+
+/// All matches of [pattern] in [text].
+///
+/// Throws whatever [RegExp] throws on a malformed pattern — the tool shows
+/// that message verbatim, because "missing closing parenthesis" is more use
+/// to a developer than a generic "invalid".
+List<RegexMatch> regexMatches(
+  String pattern,
+  String text, {
+  bool caseSensitive = true,
+  bool multiLine = false,
+  bool dotAll = false,
+  bool unicode = false,
+}) {
+  final regex = RegExp(
+    pattern,
+    caseSensitive: caseSensitive,
+    multiLine: multiLine,
+    dotAll: dotAll,
+    unicode: unicode,
+  );
+  return [
+    for (final match in regex.allMatches(text))
+      RegexMatch(match.group(0)!, [
+        for (var i = 1; i <= match.groupCount; i++) match.group(i),
+      ]),
+  ];
+}

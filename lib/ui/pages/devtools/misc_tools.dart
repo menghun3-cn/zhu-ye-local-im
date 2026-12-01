@@ -1,0 +1,351 @@
+import 'package:flutter/material.dart';
+
+import '../../../core/core.dart';
+import '../../l10n/generated/app_localizations.dart';
+import '../../wechat/theme.dart';
+import '../../widgets.dart';
+import 'tool_scaffold.dart';
+
+/// Hash digests of the input under every offered algorithm.
+class HashTool extends StatefulWidget {
+  /// Creates the tool.
+  const HashTool({super.key});
+
+  @override
+  State<HashTool> createState() => _HashToolState();
+}
+
+class _HashToolState extends State<HashTool> {
+  final _controller = TextEditingController();
+  Map<String, String> _digests = const {};
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return ListView(
+      padding: WeChat.pagePadding,
+      children: [
+        DevToolInput(
+          label: l10n.devtoolsInput,
+          controller: _controller,
+          onChanged: (text) => setState(
+            () => _digests = text.isEmpty ? const {} : hashAll(text),
+          ),
+        ),
+        if (_digests.isNotEmpty) ...[
+          const SizedBox(height: WeChat.sectionGap),
+          for (final entry in _digests.entries) ...[
+            DevToolOutput(label: entry.key, text: entry.value),
+            const SizedBox(height: WeChat.sectionGap),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+/// A fresh random UUID (v4) on demand.
+class UuidTool extends StatefulWidget {
+  /// Creates the tool.
+  const UuidTool({super.key});
+
+  @override
+  State<UuidTool> createState() => _UuidToolState();
+}
+
+class _UuidToolState extends State<UuidTool> {
+  String _uuid = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return ListView(
+      padding: WeChat.pagePadding,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton.tonalIcon(
+            onPressed: () => setState(() => _uuid = uuidV4()),
+            icon: const Icon(Icons.casino_outlined, size: 18),
+            label: Text(l10n.devtoolsGenerate),
+          ),
+        ),
+        const SizedBox(height: WeChat.sectionGap),
+        DevToolOutput(
+          label: l10n.devtoolsOutput,
+          text: _uuid,
+          emptyHint: l10n.devtoolsOutputEmpty,
+        ),
+      ],
+    );
+  }
+}
+
+/// Unix timestamp or ISO 8601 in, every common rendering out.
+class TimestampTool extends StatefulWidget {
+  /// Creates the tool.
+  const TimestampTool({super.key});
+
+  @override
+  State<TimestampTool> createState() => _TimestampToolState();
+}
+
+class _TimestampToolState extends State<TimestampTool> {
+  final _controller = TextEditingController();
+  TimestampConversion? _conversion;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _recompute(String text) {
+    final moment = parseTimestamp(text);
+    setState(() {
+      _conversion = moment == null ? null : TimestampConversion(moment);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final conversion = _conversion;
+    return ListView(
+      padding: WeChat.pagePadding,
+      children: [
+        DevToolInput(
+          label: l10n.devtoolsInput,
+          controller: _controller,
+          hint: l10n.devtoolsTimestampHint,
+          minLines: 1,
+          maxLines: 3,
+          onChanged: _recompute,
+        ),
+        if (conversion != null) ...[
+          const SizedBox(height: WeChat.sectionGap),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(WeChat.cardPadding),
+              child: Column(
+                children: [
+                  FactLine(
+                    l10n.devtoolsTimestampUnixSeconds,
+                    '${conversion.unixSeconds}',
+                  ),
+                  FactLine(
+                    l10n.devtoolsTimestampUnixMillis,
+                    '${conversion.unixMillis}',
+                  ),
+                  FactLine(l10n.devtoolsTimestampIsoUtc, conversion.isoUtc),
+                  FactLine(l10n.devtoolsTimestampIsoLocal, conversion.isoLocal),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Colour format conversion —HEX, RGB and HSL of whatever parses.
+class ColorTool extends StatefulWidget {
+  /// Creates the tool.
+  const ColorTool({super.key});
+
+  @override
+  State<ColorTool> createState() => _ColorToolState();
+}
+
+class _ColorToolState extends State<ColorTool> {
+  final _controller = TextEditingController();
+  RgbColor? _color;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _recompute(String text) {
+    setState(() => _color = text.trim().isEmpty ? null : parseColor(text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final color = _color;
+    return ListView(
+      padding: WeChat.pagePadding,
+      children: [
+        DevToolInput(
+          label: l10n.devtoolsInput,
+          controller: _controller,
+          hint: l10n.devtoolsColorHint,
+          minLines: 1,
+          maxLines: 2,
+          onChanged: _recompute,
+        ),
+        if (color != null) ...[
+          const SizedBox(height: WeChat.sectionGap),
+          DevToolOutput(label: l10n.devtoolsColorHex, text: colorToHex(color)),
+          const SizedBox(height: WeChat.sectionGap),
+          DevToolOutput(label: l10n.devtoolsColorRgb, text: colorToRgb(color)),
+          const SizedBox(height: WeChat.sectionGap),
+          DevToolOutput(
+            label: l10n.devtoolsColorHsl,
+            text: colorToHsl(color),
+            trailing: _ColorSwatch(color),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The parsed colour shown as a small swatch beside the output label.
+class _ColorSwatch extends StatelessWidget {
+  const _ColorSwatch(this.color);
+
+  final RgbColor color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 20,
+      height: 20,
+      margin: const EdgeInsets.only(right: 4),
+      decoration: BoxDecoration(
+        color: Color.fromARGB(255, color.r, color.g, color.b),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: WeChatColors.of(context).borderStrong),
+      ),
+    );
+  }
+}
+
+/// A random password from the enabled character sets.
+class PasswordTool extends StatefulWidget {
+  /// Creates the tool.
+  const PasswordTool({super.key});
+
+  @override
+  State<PasswordTool> createState() => _PasswordToolState();
+}
+
+class _PasswordToolState extends State<PasswordTool> {
+  int _length = 16;
+  bool _upper = true;
+  bool _lower = true;
+  bool _digits = true;
+  bool _symbols = false;
+  String _password = '';
+  String? _error;
+
+  void _generate() {
+    try {
+      setState(() {
+        _password = generatePassword(
+          length: _length,
+          upper: _upper,
+          lower: _lower,
+          digits: _digits,
+          symbols: _symbols,
+        );
+        _error = null;
+      });
+    } on ArgumentError catch (e) {
+      setState(() {
+        _password = '';
+        _error = e.message?.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = WeChatColors.of(context);
+    return ListView(
+      padding: WeChat.pagePadding,
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(WeChat.cardPadding),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '${l10n.devtoolsPasswordLength}: $_length',
+                      style: TextStyle(
+                        fontSize: WeChat.fontSizeMeta,
+                        color: colors.secondaryText,
+                      ),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: _length.toDouble(),
+                        min: 4,
+                        max: 64,
+                        divisions: 60,
+                        onChanged: (value) =>
+                            setState(() => _length = value.round()),
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilterChip(
+                      label: Text(l10n.devtoolsPasswordUpper),
+                      selected: _upper,
+                      onSelected: (v) => setState(() => _upper = v),
+                    ),
+                    FilterChip(
+                      label: Text(l10n.devtoolsPasswordLower),
+                      selected: _lower,
+                      onSelected: (v) => setState(() => _lower = v),
+                    ),
+                    FilterChip(
+                      label: Text(l10n.devtoolsPasswordDigits),
+                      selected: _digits,
+                      onSelected: (v) => setState(() => _digits = v),
+                    ),
+                    FilterChip(
+                      label: Text(l10n.devtoolsPasswordSymbols),
+                      selected: _symbols,
+                      onSelected: (v) => setState(() => _symbols = v),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  onPressed: _generate,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: Text(l10n.devtoolsPasswordGenerate),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_error != null) DevToolError(_error!),
+        const SizedBox(height: WeChat.sectionGap),
+        DevToolOutput(
+          label: l10n.devtoolsOutput,
+          text: _password,
+          emptyHint: l10n.devtoolsOutputEmpty,
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,228 @@
+import 'package:flutter/material.dart';
+
+import '../../l10n/generated/app_localizations.dart';
+import '../../wechat/theme.dart';
+import 'codec_tools.dart';
+import 'misc_tools.dart';
+import 'qr_tool.dart';
+import 'text_tools.dart';
+
+/// One entry in the toolbox: what it is called and what it opens.
+class _ToolEntry {
+  const _ToolEntry({
+    required this.icon,
+    required this.title,
+    required this.builder,
+  });
+
+  /// The tool's glyph in the list.
+  final IconData icon;
+
+  /// The tool's name, resolved at build time so it follows the locale.
+  final String title;
+
+  /// Builds the tool's content.
+  final Widget Function() builder;
+}
+
+/// The developer toolbox: a list of small utilities, each one page deep.
+///
+/// The page owns its own navigation — My page's sub-page mechanism gives it
+/// one header ("Developer Toolbox") and one back button, and inside that the
+/// toolbox swaps between the tool list and the open tool with a second,
+/// narrower header. Two levels of "back" would be one too many; this is the
+/// same pattern a file manager's sidebar uses.
+class DevtoolsPage extends StatefulWidget {
+  /// Creates the toolbox page.
+  const DevtoolsPage({super.key});
+
+  @override
+  State<DevtoolsPage> createState() => _DevtoolsPageState();
+}
+
+class _DevtoolsPageState extends State<DevtoolsPage> {
+  /// The index of the open tool, or null for the list.
+  int? _open;
+
+  List<_ToolEntry> _tools(AppLocalizations l10n) => [
+    _ToolEntry(
+      icon: Icons.data_object,
+      title: l10n.devtoolsToolBase64,
+      builder: () => const Base64Tool(),
+    ),
+    _ToolEntry(
+      icon: Icons.link,
+      title: l10n.devtoolsToolUrl,
+      builder: () => const UrlCodecTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.data_object_outlined,
+      title: l10n.devtoolsToolJson,
+      builder: () => const JsonTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.fingerprint,
+      title: l10n.devtoolsToolHash,
+      builder: () => const HashTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.badge_outlined,
+      title: l10n.devtoolsToolUuid,
+      builder: () => const UuidTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.schedule,
+      title: l10n.devtoolsToolTimestamp,
+      builder: () => const TimestampTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.palette_outlined,
+      title: l10n.devtoolsToolColor,
+      builder: () => const ColorTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.analytics_outlined,
+      title: l10n.devtoolsToolWordCount,
+      builder: () => const WordCountTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.password_outlined,
+      title: l10n.devtoolsToolPassword,
+      builder: () => const PasswordTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.text_fields,
+      title: l10n.devtoolsToolRegex,
+      builder: () => const RegexTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.qr_code_2,
+      title: l10n.devtoolsToolQr,
+      builder: () => const QrTool(),
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final open = _open;
+    if (open != null) {
+      final tool = _tools(l10n)[open];
+      return Column(
+        children: [
+          _ToolHeader(
+            title: tool.title,
+            onBack: () => setState(() => _open = null),
+          ),
+          Expanded(child: tool.builder()),
+        ],
+      );
+    }
+    final tools = _tools(l10n);
+    return ListView(
+      padding: WeChat.pagePadding,
+      children: [
+        for (var i = 0; i < tools.length; i++) ...[
+          if (i > 0) const SizedBox(height: WeChat.sectionGap),
+          _ToolTile(
+            icon: tools[i].icon,
+            title: tools[i].title,
+            onTap: () => setState(() => _open = i),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The header above an open tool: a back arrow and the tool's name.
+///
+/// Deliberately not [SubPageHeader]: that widget is the My page's own
+/// sub-page chrome and carries the page title; this one is one level deeper
+/// and only has to say which tool is open and how to leave it.
+class _ToolHeader extends StatelessWidget {
+  const _ToolHeader({required this.title, required this.onBack});
+
+  /// The open tool's name.
+  final String title;
+
+  /// Returns to the tool list.
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = WeChatColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: colors.pageBackground,
+        border: Border(bottom: BorderSide(color: colors.divider, width: 1)),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: onBack,
+            tooltip: 'Back',
+          ),
+          const SizedBox(width: 4),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: WeChat.fontSizeTitle,
+              fontWeight: FontWeight.w600,
+              color: colors.bubbleText,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One row of the tool list: icon, name, chevron.
+class _ToolTile extends StatelessWidget {
+  const _ToolTile({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = WeChatColors.of(context);
+    return Card(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(WeChat.controlRadius),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: WeChat.cardPadding,
+            vertical: 14,
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 22, color: colors.bubbleText),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: WeChat.fontSizeLabel,
+                    fontWeight: FontWeight.w500,
+                    color: colors.bubbleText,
+                  ),
+                ),
+              ),
+              Icon(Icons.chevron_right, size: 20, color: colors.secondaryText),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
