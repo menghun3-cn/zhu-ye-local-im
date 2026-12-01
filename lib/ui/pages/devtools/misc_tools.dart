@@ -99,6 +99,7 @@ class TimestampTool extends StatefulWidget {
 class _TimestampToolState extends State<TimestampTool> {
   final _controller = TextEditingController();
   TimestampConversion? _conversion;
+  String? _error;
 
   @override
   void dispose() {
@@ -108,8 +109,15 @@ class _TimestampToolState extends State<TimestampTool> {
 
   void _recompute(String text) {
     final moment = parseTimestamp(text);
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _conversion = moment == null ? null : TimestampConversion(moment);
+      // Typing a partial value is normal, but a finished wrong one should
+      // not fail silently — the user cannot tell "not a timestamp" from
+      // "no result yet" without a line saying so.
+      _error = moment == null && text.trim().isNotEmpty
+          ? l10n.devtoolsErrorTimestamp
+          : null;
     });
   }
 
@@ -128,6 +136,11 @@ class _TimestampToolState extends State<TimestampTool> {
           maxLines: 3,
           onChanged: _recompute,
         ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: WeChat.sectionGap),
+            child: DevToolError(_error!),
+          ),
         if (conversion != null) ...[
           const SizedBox(height: WeChat.sectionGap),
           Card(
@@ -167,6 +180,7 @@ class ColorTool extends StatefulWidget {
 class _ColorToolState extends State<ColorTool> {
   final _controller = TextEditingController();
   RgbColor? _color;
+  String? _error;
 
   @override
   void dispose() {
@@ -175,7 +189,14 @@ class _ColorToolState extends State<ColorTool> {
   }
 
   void _recompute(String text) {
-    setState(() => _color = text.trim().isEmpty ? null : parseColor(text));
+    final color = text.trim().isEmpty ? null : parseColor(text);
+    final l10n = AppLocalizations.of(context);
+    setState(() {
+      _color = color;
+      _error = color == null && text.trim().isNotEmpty
+          ? l10n.devtoolsErrorColor
+          : null;
+    });
   }
 
   @override
@@ -193,6 +214,11 @@ class _ColorToolState extends State<ColorTool> {
           maxLines: 2,
           onChanged: _recompute,
         ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: WeChat.sectionGap),
+            child: DevToolError(_error!),
+          ),
         if (color != null) ...[
           const SizedBox(height: WeChat.sectionGap),
           DevToolOutput(label: l10n.devtoolsColorHex, text: colorToHex(color)),

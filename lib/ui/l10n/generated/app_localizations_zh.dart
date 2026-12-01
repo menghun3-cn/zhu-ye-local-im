@@ -1440,6 +1440,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsErrorPasswordOptions => '当前选项无法生成密码';
 
   @override
+  String get devtoolsErrorTimestamp => '无法识别的时间戳';
+
+  @override
+  String get devtoolsErrorColor => '无法识别的颜色';
+
+  @override
   String get settingsBubbles => '消息气泡';
 
   @override

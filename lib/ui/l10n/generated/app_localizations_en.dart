@@ -1513,6 +1513,12 @@ class AppLocalizationsEn extends AppLocalizations {
       'These options cannot produce a password';
 
   @override
+  String get devtoolsErrorTimestamp => 'Not a recognizable timestamp';
+
+  @override
+  String get devtoolsErrorColor => 'Not a recognizable colour';
+
+  @override
   String get settingsBubbles => 'Message bubbles';
 
   @override

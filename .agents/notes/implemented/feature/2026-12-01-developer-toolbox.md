@@ -20,8 +20,11 @@ own top-level page.
 A 「开发者工具箱」 card on the My page opens `DevtoolsPage`, a sub-page in
 the same `_SubPage` mechanism the other cards use. Inside it the toolbox
 keeps its own one-level navigation: the tool list, then the open tool behind
-a narrower back header — two levels of "back" would be one too many, and
-`SubPageHeader` belongs to the My page's chrome, not to a surface inside it.
+a narrower back header. Because the toolbox navigates in-page rather than
+through routes, a `PopScope` turns the system back button into "one level
+up" — an open tool closes to the list, the list invokes the My page's close
+callback — and `onOpenChanged` hides the My page's own `SubPageHeader` while
+a tool is open, so exactly one back arrow is ever on screen.
 
 The toolbox ships in batches. This change lands the framework plus the tools
 that need nothing beyond the Dart SDK and dependencies already in
@@ -60,18 +63,42 @@ arbitrarily hard: `(a+)+$` on thirty-one characters is seconds of CPU, and
 runs the match on a spawned isolate, waits with a five-second deadline, and
 `Isolate.kill`s it — `Isolate.run(...).timeout(...)` would abandon the
 result while the isolate kept burning CPU, which is the trap this design
-avoids. The same scan counts every match but keeps only the first 500, so a
-million-match pattern cannot flood the widget tree; the header still reports
-the true total. All four `RegExp` flags the engine offers — case sensitivity,
-`multiLine`, `dotAll`, `unicode` — are exposed as chips and forwarded into
-the isolate.
+avoids. Per-scan deadlines are not enough on their own: the timer that
+enforces them lives on the main isolate, so a burst of concurrent scans
+starves the very timers meant to bound them (measured: sixteen concurrent
+ReDoS scans froze the app for minutes). Concurrency is therefore capped —
+the UI runs a single scan at a time and merges intermediate inputs into one
+queued rerun, while `regexScan` itself admits at most half the cores'
+worth of isolates; a scan that cannot start within its deadline fails as
+`TimeoutException` instead of spawning late. The same scan counts every
+match but keeps only the first 500, so a million-match pattern cannot flood
+the widget tree; the header still reports the true total. All four `RegExp`
+flags the engine offers — case sensitivity, `multiLine`, `dotAll`,
+`unicode` — are exposed as chips and forwarded into the isolate.
+
+The JSON tools guard two failure shapes the decoder does not survive
+politely. Nesting is pre-scanned to `jsonMaxDepth` (512) before decoding,
+because `jsonDecode` and the encoder both recurse per level and a few
+thousand brackets overflow the isolate's stack — a crash, not a
+`FormatException`. `jsonFormat` additionally refuses integer literals beyond
+int64 and non-finite or underflowing doubles, since decode/encode would
+silently rewrite them (`9223372036854775808` would come back as
+`...6000.0`, and `1e999` escapes as `JsonUnsupportedObjectError`).
+`jsonMinify` instead strips whitespace without decoding for output, so every
+literal — big integers included — survives byte for byte; it still decodes
+once for validation, and only `FormatException` reaches the caller.
 
 Two details worth recording. The timestamp parser decides the Unix unit by
-*magnitude* (below 10^11 seconds, below 10^14 milliseconds, else divided
-down), not by digit count, because leading zeros must not change the
-answer. And QR generation renders through `QrImageView` on a white
-container — a QR code is only scannable against a light quiet zone, so the
-card stays white in both themes rather than following the page.
+*magnitude* — below 10^10 seconds (ten digits reaches the year 2286, while
+an eleven-digit value read as seconds lands in 5138 and as milliseconds is
+a plausible 1973), below 10^14 milliseconds, else divided down — not by
+digit count, because leading zeros must not change the answer; negative
+values floor rather than truncate toward zero, matching `DateTime`'s own
+pre-epoch convention. Base64 decode strips interior whitespace before
+decoding, because pasted Base64 routinely arrives wrapped at 64 columns.
+And QR generation renders through `QrImageView` on a
+white container — a QR code is only scannable against a light quiet zone,
+so the card stays white in both themes rather than following the page.
 
 ## Alternatives considered
 

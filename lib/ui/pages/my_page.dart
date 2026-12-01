@@ -149,13 +149,20 @@ class _MyPageState extends State<MyPage> {
   /// Which sub-page is currently shown, or null for the card list.
   _SubPage? _currentSubPage;
 
+  /// Whether the developer toolbox currently has one of its tools open.
+  ///
+  /// The toolbox navigates one level deeper than this page's own sub-page
+  /// chrome, so while a tool is open the outer header steps aside — two
+  /// back arrows on screen would offer two different "back" destinations.
+  bool _devtoolsToolOpen = false;
+
   /// Tells the rail whether the About card's own check is in flight.
   void _reportBusy(bool busy) => widget.onUpdateBusyChanged?.call(busy);
 
   /// Reports that the About card's own check has reached [busy].
   ///
   /// This is called by the About card. The install's phases are not reported
-  /// here �?the shell hears those from the session directly, which is what
+  /// here — the shell hears those from the session directly, which is what
   /// lets the download survive this page never being built at all.
   void _setUpdateLocked(bool busy) => _reportBusy(busy);
 
@@ -170,11 +177,13 @@ class _MyPageState extends State<MyPage> {
 
   /// Opens a sub-page.
   void _openSubPage(_SubPage page) {
+    _devtoolsToolOpen = false;
     setState(() => _currentSubPage = page);
   }
 
   /// Closes the current sub-page and returns to the card list.
   void _closeSubPage() {
+    _devtoolsToolOpen = false;
     setState(() => _currentSubPage = null);
   }
 
@@ -303,8 +312,16 @@ class _MyPageState extends State<MyPage> {
       ),
       _SubPage.devtools => Column(
         children: [
-          SubPageHeader(title: l10n.devtoolsTitle, onBack: _closeSubPage),
-          const Expanded(child: DevtoolsPage()),
+          // The toolbox's own header takes over while a tool is open, so
+          // exactly one back arrow is on screen at a time.
+          if (!_devtoolsToolOpen)
+            SubPageHeader(title: l10n.devtoolsTitle, onBack: _closeSubPage),
+          Expanded(
+            child: DevtoolsPage(
+              onBack: _closeSubPage,
+              onOpenChanged: (open) => setState(() => _devtoolsToolOpen = open),
+            ),
+          ),
         ],
       ),
       _SubPage.settings => Column(

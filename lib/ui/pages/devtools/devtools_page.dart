@@ -34,7 +34,19 @@ class _ToolEntry {
 /// same pattern a file manager's sidebar uses.
 class DevtoolsPage extends StatefulWidget {
   /// Creates the toolbox page.
-  const DevtoolsPage({super.key});
+  ///
+  /// [onBack] is the way out of the toolbox itself — the My page's sub-page
+  /// mechanism passes its close callback so the system back button steps
+  /// out one level at a time instead of leaving the app. [onOpenChanged]
+  /// reports whether a tool is open so the parent can show exactly one
+  /// back affordance at a time.
+  const DevtoolsPage({super.key, this.onBack, this.onOpenChanged});
+
+  /// Called when the system back button is pressed on the tool list.
+  final VoidCallback? onBack;
+
+  /// Called with true when a tool opens and false when the list returns.
+  final ValueChanged<bool>? onOpenChanged;
 
   @override
   State<DevtoolsPage> createState() => _DevtoolsPageState();
@@ -102,22 +114,44 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
     ),
   ];
 
+  void _setOpen(int? index) {
+    setState(() => _open = index);
+    widget.onOpenChanged?.call(index != null);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final open = _open;
-    if (open != null) {
-      final tool = _tools(l10n)[open];
-      return Column(
-        children: [
-          _ToolHeader(
-            title: tool.title,
-            onBack: () => setState(() => _open = null),
-          ),
-          Expanded(child: tool.builder()),
-        ],
-      );
-    }
+    // The toolbox is in-page navigation, not routes, so the system back
+    // button would otherwise leave the whole app — taking every typed input
+    // with it. PopScope turns it into "one level up": an open tool closes
+    // to the list, the list closes to the My page's cards.
+    return PopScope(
+      canPop: open == null && widget.onBack == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (open != null) {
+          _setOpen(null);
+        } else {
+          widget.onBack?.call();
+        }
+      },
+      child: open != null ? _buildTool(l10n, open) : _buildList(l10n),
+    );
+  }
+
+  Widget _buildTool(AppLocalizations l10n, int open) {
+    final tool = _tools(l10n)[open];
+    return Column(
+      children: [
+        _ToolHeader(title: tool.title, onBack: () => _setOpen(null)),
+        Expanded(child: tool.builder()),
+      ],
+    );
+  }
+
+  Widget _buildList(AppLocalizations l10n) {
     final tools = _tools(l10n);
     return ListView(
       padding: WeChat.pagePadding,
@@ -127,7 +161,7 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
           _ToolTile(
             icon: tools[i].icon,
             title: tools[i].title,
-            onTap: () => setState(() => _open = i),
+            onTap: () => _setOpen(i),
           ),
         ],
       ],

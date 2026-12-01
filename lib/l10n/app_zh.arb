@@ -447,6 +447,8 @@
   "devtoolsErrorNotJson": "不是合法的 JSON",
   "devtoolsErrorBadPattern": "正则表达式无效",
   "devtoolsErrorPasswordOptions": "当前选项无法生成密码",
+  "devtoolsErrorTimestamp": "无法识别的时间戳",
+  "devtoolsErrorColor": "无法识别的颜色",
 
   "settingsBubbles": "消息气泡",
   "bubbleSkinMine": "我发出的气泡",

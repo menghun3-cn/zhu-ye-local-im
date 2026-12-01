@@ -2647,6 +2647,18 @@ abstract class AppLocalizations {
   /// **'These options cannot produce a password'**
   String get devtoolsErrorPasswordOptions;
 
+  /// No description provided for @devtoolsErrorTimestamp.
+  ///
+  /// In en, this message translates to:
+  /// **'Not a recognizable timestamp'**
+  String get devtoolsErrorTimestamp;
+
+  /// No description provided for @devtoolsErrorColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Not a recognizable colour'**
+  String get devtoolsErrorColor;
+
   /// No description provided for @settingsBubbles.
   ///
   /// In en, this message translates to:

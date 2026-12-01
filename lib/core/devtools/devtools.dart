@@ -9,6 +9,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
@@ -22,11 +23,15 @@ String base64EncodeText(String text) => base64Encode(utf8.encode(text));
 
 /// Base64 back to UTF-8 text.
 ///
+/// Whitespace inside the input is ignored first — pasted Base64 routinely
+/// arrives wrapped at 64 or 76 columns, and `base64Decode` rejects it.
+///
 /// Throws [FormatException] on input that is not Base64, and on Base64 that
 /// does not decode to valid UTF-8 — the second failure matters because
 /// arbitrary bytes are legal Base64 but not always legal text.
 String base64DecodeText(String encoded) {
-  final bytes = base64Decode(encoded.trim());
+  final compact = encoded.replaceAll(RegExp(r'\s+'), '');
+  final bytes = base64Decode(compact);
   return utf8.decode(bytes, allowMalformed: false);
 }
 
@@ -46,22 +51,156 @@ String urlDecodeComponent(String encoded) => Uri.decodeComponent(encoded);
 
 // ------------------------------------------------------------------ JSON
 
+/// Deepest object/array nesting accepted, checked *before* decoding.
+///
+/// `jsonDecode`, `JsonEncoder` and even a hand-rolled minifier all recurse
+/// per level, and a few thousand nested brackets are enough input to
+/// overflow the isolate's stack — a crash, not a [FormatException]. The
+/// scan is a single pass that skips string contents, so brackets inside a
+/// string cannot confuse it.
+const int jsonMaxDepth = 512;
+
 /// Re-serializes [input] as indented JSON.
 ///
-/// Throws [FormatException] when [input] is not JSON, which is also how the
-/// tool tells "not JSON yet" apart from "formatted" — a half-typed document
-/// is an error, not an empty result.
+/// Throws [FormatException] when [input] is not JSON — including input that
+/// is too deeply nested or carries a number JSON cannot represent exactly,
+/// both of which would otherwise escape as a stack overflow or a
+/// `JsonUnsupportedObjectError` the caller never sees.
 String jsonFormat(String input) {
-  final decoded = jsonDecode(input);
-  return const JsonEncoder.withIndent('  ').convert(decoded);
+  _checkJson(input, checkNumbers: true);
+  try {
+    final decoded = jsonDecode(input);
+    return const JsonEncoder.withIndent('  ').convert(decoded);
+  } on FormatException {
+    rethrow;
+  } on Object catch (e) {
+    throw FormatException('Cannot format JSON: $e');
+  }
 }
 
-/// The minified form of [input].
+/// The minified form of [input]: insignificant whitespace removed, every
+/// literal — numbers included — carried through verbatim.
 ///
-/// Throws [FormatException] on non-JSON, same as [jsonFormat] — the two are
-/// one operation with a different encoder, and a caller that already knows
-/// the input parses should not have to handle two failure shapes.
-String jsonMinify(String input) => jsonEncode(jsonDecode(input));
+/// Minifying does not decode and re-encode, because that round trip is
+/// lossy: `jsonDecode` reads `9223372036854775808` as a double and
+/// `jsonEncode` writes back `9223372036854776000.0`, silently changing the
+/// document. Stripping whitespace keeps every byte of every literal, so a
+/// minifier is honest about a document it cannot fully represent.
+///
+/// Throws [FormatException] on non-JSON, same as [jsonFormat].
+String jsonMinify(String input) {
+  _checkJson(input, checkNumbers: false);
+  // Validation only — the decoded tree is discarded on purpose, so a
+  // literal the decoder cannot represent exactly (1e999, a huge integer)
+  // still minifies: the output keeps the bytes it was given.
+  jsonDecode(input);
+  return _stripJsonWhitespace(input);
+}
+
+/// One pass over [input]: bounds nesting at [jsonMaxDepth] and, when
+/// [checkNumbers] is set, refuses numeric literals that would not survive a
+/// decode/encode round trip — integers beyond int64 and doubles that are
+/// non-finite or underflow to zero.
+void _checkJson(String input, {required bool checkNumbers}) {
+  var depth = 0;
+  var inString = false;
+  var escaped = false;
+  var i = 0;
+  while (i < input.length) {
+    final c = input.codeUnitAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (c == 0x5C) {
+        escaped = true;
+      } else if (c == 0x22) {
+        inString = false;
+      }
+      i++;
+      continue;
+    }
+    if (c == 0x22) {
+      inString = true;
+      i++;
+      continue;
+    }
+    if (c == 0x7B || c == 0x5B) {
+      // '{' or '['
+      depth++;
+      if (depth > jsonMaxDepth) {
+        throw const FormatException('JSON nested too deeply');
+      }
+    } else if (c == 0x7D || c == 0x5D) {
+      depth--;
+    } else if (checkNumbers && (c == 0x2D || (c >= 0x30 && c <= 0x39))) {
+      var j = i + 1;
+      while (j < input.length && _isJsonNumberChar(input.codeUnitAt(j))) {
+        j++;
+      }
+      _checkJsonNumber(input.substring(i, j));
+      i = j;
+      continue;
+    }
+    i++;
+  }
+}
+
+bool _isJsonNumberChar(int c) =>
+    (c >= 0x30 && c <= 0x39) ||
+    c == 0x2B || // +
+    c == 0x2D || // -
+    c == 0x2E || // .
+    c == 0x45 || // E
+    c == 0x65; // e
+
+void _checkJsonNumber(String token) {
+  if (RegExp(r'^-?\d+$').hasMatch(token)) {
+    // An integer literal that does not fit int64 decodes to a double and
+    // re-encodes with different digits — refuse rather than corrupt.
+    if (int.tryParse(token) == null) {
+      throw const FormatException('JSON integer out of range');
+    }
+    return;
+  }
+  final value = double.tryParse(token);
+  if (value == null || value.isInfinite || value.isNaN) {
+    throw const FormatException('JSON number out of range');
+  }
+  if (value == 0 && RegExp(r'[1-9]').hasMatch(token)) {
+    // Underflow: `1e-999` is a nonzero literal that decodes to 0.0.
+    throw const FormatException('JSON number out of range');
+  }
+}
+
+/// Removes JSON's four insignificant whitespace characters outside string
+/// literals. Everything else — including the inside of strings — is copied
+/// byte for byte.
+String _stripJsonWhitespace(String input) {
+  final out = StringBuffer();
+  var inString = false;
+  var escaped = false;
+  for (var i = 0; i < input.length; i++) {
+    final c = input.codeUnitAt(i);
+    if (inString) {
+      out.writeCharCode(c);
+      if (escaped) {
+        escaped = false;
+      } else if (c == 0x5C) {
+        escaped = true;
+      } else if (c == 0x22) {
+        inString = false;
+      }
+      continue;
+    }
+    if (c == 0x22) {
+      inString = true;
+      out.writeCharCode(c);
+    } else if (c != 0x20 && c != 0x09 && c != 0x0A && c != 0x0D) {
+      out.writeCharCode(c);
+    }
+  }
+  return out.toString();
+}
 
 // ------------------------------------------------------------------ Hash
 
@@ -127,8 +266,9 @@ class TimestampConversion {
   /// The instant, in UTC.
   final DateTime moment;
 
-  /// Seconds since the Unix epoch.
-  int get unixSeconds => moment.millisecondsSinceEpoch ~/ 1000;
+  /// Seconds since the Unix epoch, rounded down — `-0.5` is `-1`, the same
+  /// floor convention `DateTime` itself uses for pre-epoch instants.
+  int get unixSeconds => (moment.millisecondsSinceEpoch / 1000).floor();
 
   /// Milliseconds since the Unix epoch.
   int get unixMillis => moment.millisecondsSinceEpoch;
@@ -144,10 +284,13 @@ class TimestampConversion {
 /// when it is neither a Unix timestamp nor an ISO 8601 date-time.
 ///
 /// All digits mean Unix time, and the unit is decided by magnitude — the
-/// convention every online converter documents: below 10^11 is seconds,
-/// below 10^14 is milliseconds, anything larger is divided down by 1000
-/// until it is. Magnitude rather than digit count so that leading zeros
-/// cannot change the answer. Anything else goes to [DateTime.tryParse].
+/// convention every online converter documents: below 10^10 is seconds
+/// (ten digits covers up to the year 2286), below 10^14 is milliseconds,
+/// anything larger is divided down by 1000 until it is. Magnitude rather
+/// than digit count so that leading zeros cannot change the answer. The
+/// seconds bound sits at 10^10 rather than 10^11 on purpose: an eleven-digit
+/// value read as seconds lands in the year 5138, which no real timestamp
+/// means, while read as milliseconds it is a plausible 1973. Anything else goes to [DateTime.tryParse].
 /// Null covers both "not a timestamp" and "out of range", because to the
 /// user typing `2026-` both mean the same thing: keep typing.
 DateTime? parseTimestamp(String input) {
@@ -158,7 +301,7 @@ DateTime? parseTimestamp(String input) {
     if (parsed == null) return null;
     final magnitude = parsed.abs();
     int millis;
-    if (magnitude < 100000000000) {
+    if (magnitude < 10000000000) {
       millis = parsed * 1000;
     } else if (magnitude < 100000000000000) {
       millis = parsed;
@@ -167,7 +310,9 @@ DateTime? parseTimestamp(String input) {
       // which is any magnitude below 10^14.
       var value = parsed;
       while (value.abs() >= 100000000000000) {
-        value ~/= 1000;
+        // Floor division, not `~/`: for a negative pre-epoch value `~/`
+        // truncates toward zero and would report a second late.
+        value = value < 0 ? -((-value + 999) ~/ 1000) : value ~/ 1000;
       }
       millis = value;
     }
@@ -470,6 +615,48 @@ class RegexScan {
 /// several times over; the total count still reports the real number.
 const int regexScanMaxKeep = 500;
 
+/// How many scans may run at once. Each scan is a full isolate, and the
+/// per-scan [timeout] lives on the *main* isolate — past a handful of
+/// concurrent scans the timers that enforce those timeouts stop firing and
+/// the whole app freezes behind work nobody bounded. Half the cores leaves
+/// the UI thread and the rest of the app room to breathe.
+int get _regexScanSlots => max(1, Platform.numberOfProcessors ~/ 2);
+
+int _activeRegexScans = 0;
+final List<Completer<void>> _regexScanWaiters = [];
+
+/// Takes a scan slot, queueing behind running scans when they are all busy.
+///
+/// The wait is bounded by [timeout]: a scan that cannot start in time fails
+/// as [TimeoutException] rather than spawning late, because by then its
+/// answer would be stale anyway. Queue time counts against the same budget
+/// the run itself gets — the caller sees one deadline, not two.
+Future<void> _acquireRegexScanSlot(Duration timeout) async {
+  if (_activeRegexScans < _regexScanSlots) {
+    _activeRegexScans++;
+    return;
+  }
+  final completer = Completer<void>();
+  _regexScanWaiters.add(completer);
+  try {
+    await completer.future.timeout(
+      timeout,
+      onTimeout: () => throw TimeoutException('regex scan queue'),
+    );
+    _activeRegexScans++;
+  } on Object {
+    _regexScanWaiters.remove(completer);
+    rethrow;
+  }
+}
+
+void _releaseRegexScanSlot() {
+  _activeRegexScans--;
+  if (_regexScanWaiters.isNotEmpty) {
+    _regexScanWaiters.removeAt(0).complete();
+  }
+}
+
 /// Runs [regexMatches]-style matching on a separate isolate, kills it when
 /// [timeout] elapses, and caps the kept matches at [maxKeep].
 ///
@@ -481,9 +668,13 @@ const int regexScanMaxKeep = 500;
 /// `Isolate.run(...).timeout(...)` would *not* do — the timeout abandons the
 /// result but the isolate keeps burning CPU behind it.
 ///
+/// Concurrency is bounded by [_regexScanSlots]: a scan past the cap waits in
+/// a queue whose wait counts against [timeout], so a burst of inputs cannot
+/// pile up isolates faster than they drain.
+///
 /// Throws [FormatException] for a malformed pattern (the worker reports the
-/// `RegExp` error verbatim) and [TimeoutException] when the scan outlives
-/// [timeout].
+/// `RegExp` error verbatim) and [TimeoutException] when the scan — queue
+/// wait included — outlives [timeout].
 Future<RegexScan> regexScan(
   String pattern,
   String text, {
@@ -494,38 +685,43 @@ Future<RegexScan> regexScan(
   Duration timeout = const Duration(seconds: 5),
   int maxKeep = regexScanMaxKeep,
 }) async {
-  final port = ReceivePort();
-  final isolate = await Isolate.spawn(_regexScanWorker, [
-    pattern,
-    text,
-    caseSensitive,
-    multiLine,
-    dotAll,
-    unicode,
-    maxKeep,
-    port.sendPort,
-  ]);
+  await _acquireRegexScanSlot(timeout);
   try {
-    final reply = await port.first.timeout(timeout);
-    final fields = reply as List<Object?>;
-    if (fields[0] == 'error') {
-      throw FormatException(fields[1] as String);
+    final port = ReceivePort();
+    final isolate = await Isolate.spawn(_regexScanWorker, [
+      pattern,
+      text,
+      caseSensitive,
+      multiLine,
+      dotAll,
+      unicode,
+      maxKeep,
+      port.sendPort,
+    ]);
+    try {
+      final reply = await port.first.timeout(timeout);
+      final fields = reply as List<Object?>;
+      if (fields[0] == 'error') {
+        throw FormatException(fields[1] as String);
+      }
+      final kept = (fields[2] as List).cast<List<String?>>();
+      final matches = [
+        for (final entry in kept) RegexMatch(entry[0]!, entry.sublist(1)),
+      ];
+      final total = fields[1] as int;
+      return RegexScan(
+        total: total,
+        matches: matches,
+        truncated: total > matches.length,
+      );
+    } finally {
+      // Whether the scan finished, failed or timed out, the isolate's work
+      // is done or unwanted — killing an already-dead isolate is a no-op.
+      isolate.kill(priority: Isolate.immediate);
+      port.close();
     }
-    final kept = (fields[2] as List).cast<List<String?>>();
-    final matches = [
-      for (final entry in kept) RegexMatch(entry[0]!, entry.sublist(1)),
-    ];
-    final total = fields[1] as int;
-    return RegexScan(
-      total: total,
-      matches: matches,
-      truncated: total > matches.length,
-    );
   } finally {
-    // Whether the scan finished, failed or timed out, the isolate's work is
-    // done or unwanted — killing an already-dead isolate is a no-op.
-    isolate.kill(priority: Isolate.immediate);
-    port.close();
+    _releaseRegexScanSlot();
   }
 }
 

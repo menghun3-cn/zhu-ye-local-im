@@ -624,6 +624,8 @@
   "devtoolsErrorNotJson": "Not valid JSON",
   "devtoolsErrorBadPattern": "Invalid regular expression",
   "devtoolsErrorPasswordOptions": "These options cannot produce a password",
+  "devtoolsErrorTimestamp": "Not a recognizable timestamp",
+  "devtoolsErrorColor": "Not a recognizable colour",
 
   "settingsBubbles": "Message bubbles",
   "bubbleSkinMine": "Bubbles I send",

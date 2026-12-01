@@ -72,6 +72,27 @@ class RegexTool extends StatefulWidget {
   State<RegexTool> createState() => _RegexToolState();
 }
 
+/// The inputs of one regex scan, captured so a queued rescan uses the
+/// values at the moment it was requested — not whatever the fields hold
+/// later.
+class _RegexArgs {
+  const _RegexArgs({
+    required this.pattern,
+    required this.text,
+    required this.caseSensitive,
+    required this.multiLine,
+    required this.dotAll,
+    required this.unicode,
+  });
+
+  final String pattern;
+  final String text;
+  final bool caseSensitive;
+  final bool multiLine;
+  final bool dotAll;
+  final bool unicode;
+}
+
 class _RegexToolState extends State<RegexTool> {
   final _patternController = TextEditingController();
   final _textController = TextEditingController();
@@ -82,10 +103,12 @@ class _RegexToolState extends State<RegexTool> {
   RegexScan? _scanResult;
   String? _error;
 
-  /// Which scan the state belongs to. A keystroke during a slow scan starts
-  /// a new one, and only the newest may write its result — an old isolate's
-  /// late answer must not overwrite fresher input.
-  int _run = 0;
+  /// One scan in flight at a time. Every keystroke used to spawn its own
+  /// isolate, and enough concurrent scans starve the main isolate's timers
+  /// — the very mechanism that kills runaway patterns. While a scan runs,
+  /// edits are coalesced into [_queued] and only the newest runs next.
+  bool _scanning = false;
+  _RegexArgs? _queued;
 
   @override
   void dispose() {
@@ -96,64 +119,77 @@ class _RegexToolState extends State<RegexTool> {
 
   void _recompute() {
     final pattern = _patternController.text;
-    final run = ++_run;
+    final args = _RegexArgs(
+      pattern: pattern,
+      text: _textController.text,
+      caseSensitive: _caseSensitive,
+      multiLine: _multiLine,
+      dotAll: _dotAll,
+      unicode: _unicode,
+    );
     if (pattern.isEmpty) {
+      _queued = null;
       setState(() {
         _scanResult = null;
         _error = null;
       });
       return;
     }
-    unawaited(
-      _scan(
-        pattern,
-        _textController.text,
-        _caseSensitive,
-        _multiLine,
-        _dotAll,
-        _unicode,
-        run,
-      ),
-    );
+    if (_scanning) {
+      _queued = args;
+      return;
+    }
+    unawaited(_scan(args));
   }
 
-  /// Runs one guarded scan; [run] identifies it so a stale answer cannot
-  /// overwrite a newer one.
-  Future<void> _scan(
-    String pattern,
-    String text,
-    bool caseSensitive,
-    bool multiLine,
-    bool dotAll,
-    bool unicode,
-    int run,
-  ) async {
+  /// Whether the fields still hold exactly what [args] captured — pattern,
+  /// flags and test text all count, because any of them changing queues a
+  /// rescan that supersedes this one's answer.
+  bool _argsCurrent(_RegexArgs args) =>
+      _patternController.text == args.pattern &&
+      _textController.text == args.text &&
+      _caseSensitive == args.caseSensitive &&
+      _multiLine == args.multiLine &&
+      _dotAll == args.dotAll &&
+      _unicode == args.unicode;
+
+  /// Runs one guarded scan; only the newest queued input may write its
+  /// result back.
+  Future<void> _scan(_RegexArgs args) async {
+    _scanning = true;
     try {
       final result = await regexScan(
-        pattern,
-        text,
-        caseSensitive: caseSensitive,
-        multiLine: multiLine,
-        dotAll: dotAll,
-        unicode: unicode,
+        args.pattern,
+        args.text,
+        caseSensitive: args.caseSensitive,
+        multiLine: args.multiLine,
+        dotAll: args.dotAll,
+        unicode: args.unicode,
       );
-      if (!mounted || run != _run) return;
+      // A pattern or flag edit during the scan queues a newer run; this
+      // answer is already stale, and an emptied pattern must stay cleared.
+      if (!mounted || !_argsCurrent(args)) return;
       setState(() {
         _scanResult = result;
         _error = null;
       });
     } on FormatException {
-      if (!mounted || run != _run) return;
+      if (!mounted || !_argsCurrent(args)) return;
       setState(() {
         _scanResult = null;
         _error = AppLocalizations.of(context).devtoolsErrorBadPattern;
       });
     } on TimeoutException {
-      if (!mounted || run != _run) return;
+      if (!mounted || !_argsCurrent(args)) return;
       setState(() {
         _scanResult = null;
         _error = AppLocalizations.of(context).devtoolsRegexTimedOut;
       });
+    } finally {
+      _scanning = false;
+      final queued = _queued;
+      _queued = null;
+      if (queued != null && mounted) unawaited(_scan(queued));
     }
   }
 
@@ -174,6 +210,7 @@ class _RegexToolState extends State<RegexTool> {
         const SizedBox(height: WeChat.sectionGap),
         Wrap(
           spacing: 8,
+          runSpacing: 8,
           children: [
             FilterChip(
               label: Text(l10n.devtoolsRegexCaseSensitive),

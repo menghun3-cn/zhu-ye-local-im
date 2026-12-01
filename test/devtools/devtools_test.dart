@@ -19,6 +19,12 @@ void main() {
       // 0xFF 0xFE is legal Base64 but not valid UTF-8.
       expect(() => base64DecodeText('/v4='), throwsFormatException);
     });
+
+    test('decode ignores whitespace pasted into the payload', () {
+      // Base64 arrives wrapped at 64 columns; `aGVs\nbG8=` is "hello".
+      expect(base64DecodeText('aGVs\nbG8='), 'hello');
+      expect(base64DecodeText(' aGVs bG8= '), 'hello');
+    });
   });
 
   group('url codec', () {
@@ -55,6 +61,42 @@ void main() {
     test('minify compacts and throws on non-JSON', () {
       expect(jsonMinify('{"a": 1}'), '{"a":1}');
       expect(() => jsonMinify('{'), throwsFormatException);
+    });
+
+    test('minify keeps every literal byte, including big integers', () {
+      // A decode/re-encode round trip would rewrite this as a double;
+      // minifying must carry the literal through untouched.
+      const doc = '{"id":9223372036854775808,"s":"a b"}';
+      expect(jsonMinify(doc), '{"id":9223372036854775808,"s":"a b"}');
+    });
+
+    test('format refuses nesting deep enough to overflow the stack', () {
+      final deep = '${'[' * (jsonMaxDepth + 1)}0${']' * (jsonMaxDepth + 1)}';
+      expect(() => jsonFormat(deep), throwsFormatException);
+      expect(() => jsonMinify(deep), throwsFormatException);
+      // Just under the cap still parses.
+      final ok = '${'[' * jsonMaxDepth}0${']' * jsonMaxDepth}';
+      expect(jsonFormat(ok), isNotEmpty);
+    });
+
+    test('format refuses numbers JSON cannot represent exactly', () {
+      expect(() => jsonFormat('{"n":1e999}'), throwsFormatException);
+      expect(
+        () => jsonFormat('{"n":9223372036854775808}'),
+        throwsFormatException,
+      );
+      // But ordinary extremes are fine.
+      expect(jsonFormat('{"n":1e308}'), contains('1e+308'));
+    });
+
+    test('minify keeps literals the decoder cannot represent', () {
+      // 1e999 decodes to a non-finite double, but minify never re-encodes —
+      // the literal survives verbatim, which is the honest answer.
+      expect(jsonMinify('{"n":1e999}'), '{"n":1e999}');
+      expect(
+        jsonMinify('{"n":9223372036854775808}'),
+        '{"n":9223372036854775808}',
+      );
     });
   });
 
@@ -123,6 +165,14 @@ void main() {
       );
     });
 
+    test('an 11-digit value is milliseconds, not year-5138 seconds', () {
+      // 99999999999 as seconds lands in 5138 — no real timestamp means
+      // that, while as milliseconds it is a plausible 1973.
+      final moment = parseTimestamp('99999999999');
+      expect(moment, isNotNull);
+      expect(moment!.year, lessThan(2100));
+    });
+
     test('ISO 8601 parses', () {
       expect(
         parseTimestamp('2023-11-14T22:13:20Z'),
@@ -144,6 +194,21 @@ void main() {
       expect(conversion.unixMillis, 1700000000000);
       expect(conversion.isoUtc, '2023-11-14T22:13:20.000Z');
       expect(conversion.isoLocal, isNotEmpty);
+    });
+
+    test('unixSeconds floors pre-epoch instants instead of truncating', () {
+      // -0.5 s is second -1, matching the floor convention DateTime uses.
+      final conversion = TimestampConversion(
+        DateTime.fromMillisecondsSinceEpoch(-500, isUtc: true),
+      );
+      expect(conversion.unixSeconds, -1);
+      // And a negative timestamp string lands on the same instant.
+      expect(parseTimestamp('-1'), DateTime.utc(1969, 12, 31, 23, 59, 59));
+      // Negative microseconds divide with the same floor, not `~/`:
+      // -1500000000000001 ns is -1500000000001 ms, one ms earlier than
+      // truncation toward zero would report.
+      final micro = parseTimestamp('-1500000000000001');
+      expect(micro!.millisecondsSinceEpoch, -1500000000001);
     });
   });
 
