@@ -87,6 +87,17 @@ class _HttpToolState extends State<HttpTool> {
     }
   }
 
+  /// The truncation notes appended under the displayed body head: the 5 MB
+  /// wire cap and/or the on-screen display cap, whichever applied.
+  String _bodyNote(HttpToolResult result, AppLocalizations l10n) {
+    final notes = [
+      if (result.bodyTruncated) l10n.devtoolsHttpTruncated,
+      if (result.body.length > DevToolOutput.maxDisplayChars)
+        l10n.devtoolsBodyTruncated,
+    ];
+    return notes.isEmpty ? '' : '\n… ${notes.join(' · ')}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -178,9 +189,10 @@ class _HttpToolState extends State<HttpTool> {
                     FactLine(header.name, header.values.join(', ')),
                   if (result.headers.isNotEmpty) const SizedBox(height: 8),
                   SelectableText(
-                    result.bodyTruncated
-                        ? '${result.body}\n… ${l10n.devtoolsHttpTruncated}'
-                        : result.body,
+                    // The body gets the same render budget every other tool
+                    // output gets — a 5 MB response is ~5M characters, far
+                    // past what a text renderer can lay out.
+                    devToolDisplayText(result.body) + _bodyNote(result, l10n),
                     style: TextStyle(
                       fontSize: WeChat.fontSizeMeta,
                       fontFamily: 'monospace',

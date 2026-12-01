@@ -525,20 +525,23 @@ class _CronToolState extends State<CronTool> {
         if (_error != null) DevToolError(_error!),
         if (runs != null) ...[
           const SizedBox(height: WeChat.sectionGap),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(WeChat.cardPadding),
-              child: Column(
-                children: [
-                  for (final run in runs)
-                    FactLine(
-                      l10n.devtoolsCronNextRun,
-                      run.toLocal().toString(),
-                    ),
-                ],
+          if (runs.isEmpty)
+            HintText(l10n.devtoolsCronNoRuns)
+          else
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(WeChat.cardPadding),
+                child: Column(
+                  children: [
+                    for (final run in runs)
+                      FactLine(
+                        l10n.devtoolsCronNextRun,
+                        run.toLocal().toString(),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ],
     );

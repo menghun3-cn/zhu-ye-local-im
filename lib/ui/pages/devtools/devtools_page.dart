@@ -176,20 +176,28 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
 
   Widget _buildList(AppLocalizations l10n) {
     final tools = _tools(l10n);
-    return GridView.builder(
+    // A Wrap of fixed-width cards, not a GridView: the card's height is then
+    // whatever its content needs at any text scale, where an aspect-ratio
+    // cell height is a guess that overflows on narrow windows.
+    return ListView(
       padding: WeChat.pagePadding,
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 170,
-        mainAxisSpacing: WeChat.sectionGap,
-        crossAxisSpacing: WeChat.sectionGap,
-        childAspectRatio: 1.7,
-      ),
-      itemCount: tools.length,
-      itemBuilder: (context, i) => _ToolCard(
-        icon: tools[i].icon,
-        title: tools[i].title,
-        onTap: () => _setOpen(i),
-      ),
+      children: [
+        Wrap(
+          spacing: WeChat.sectionGap,
+          runSpacing: WeChat.sectionGap,
+          children: [
+            for (var i = 0; i < tools.length; i++)
+              SizedBox(
+                width: 160,
+                child: _ToolCard(
+                  icon: tools[i].icon,
+                  title: tools[i].title,
+                  onTap: () => _setOpen(i),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

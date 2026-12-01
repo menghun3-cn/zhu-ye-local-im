@@ -34,8 +34,11 @@ JAN–DEC / SUN–SAT names — with cron's own day rule kept intact: when both
 day-of-month and day-of-week are restricted a day matches when *either*
 does, so the two fields stay separate all the way to the matcher instead of
 being merged. `nextRuns` jumps field-by-field rather than minute-by-minute,
-so `0 0 29 2 *` answers in milliseconds, and a guard cap keeps a hypothetical
-never-matching schedule from hanging the tool.
+so `0 0 29 2 *` answers in milliseconds. A schedule that can never fire —
+`0 0 31 2 *`, February 31st — is bounded two ways: a ten-year search horizon
+(must exceed the eight-year leap-year gap, the longest legitimate wait) and
+a raw iteration guard; past either it returns what it found, which for an
+impossible schedule is an empty list the UI reports as "no runs".
 
 **Diff** is the classic dynamic-programming LCS over lines. It is quadratic,
 which is why `maxLinesPerSide` (1500) refuses larger inputs with a
@@ -52,12 +55,32 @@ its owner runs deliberately, and an HTTP tester that could only reach
 RFC-1918 addresses would fail at the exact job it exists for (hitting a
 public API while developing). The tool sends only what the form shows:
 method, URL, headers, body, one button. URLs are restricted to http(s);
-anything else is rejected before a socket opens. Bodies decode as UTF-8
+anything else is rejected before a socket opens. The request body is written
+as UTF-8 bytes — `HttpClientRequest.write` would encode with the request's
+Latin-1 default and silently mangle non-ASCII — with a `text/plain;
+charset=utf-8` content type added only when the caller did not supply one.
+Response bodies decode as UTF-8
 with malformed sequences replaced, so a binary response shows as mojibake
 rather than failing the request, and the kept body is capped at 5 MB so a
-request for a large file cannot grow memory without bound. The XML pretty
-printer recurses only to a depth of 200; deeper subtrees serialize compactly
-rather than risking a stack overflow on pathological input.
+request for a large file cannot grow memory without bound. On screen the
+body gets the same 4,000-character render budget every other tool output
+gets (`devToolDisplayText`), because `SelectableText` layout is quadratic
+in line length and a 5 MB body would freeze the page for minutes.
+
+The XML depth guard sits at *parse* time, not print time: `XmlDocument.parse`
+and `toXmlString` both recurse per level, so a pre-parse scan
+(`maxXmlDepth` = 500) refuses pathological nesting with a `FormatException`
+before the parser's own stack can overflow. The pretty printer's
+`maxFormatDepth` = 200 then only decides how deep the *indent* goes —
+deeper subtrees serialize compactly rather than recursing further.
+
+The tool grid is a `Wrap` of fixed-width cards, not a `GridView` with an
+aspect ratio: cell height derived from width is a guess that overflows on
+narrow windows and large text scales, while `Wrap` lets each card be as
+tall as its content needs. And because the toolbox navigates in-page rather
+than through routes, a `PopScope` turns the system back button into "one
+level up" — tool to list, list to the My page's cards — instead of leaving
+the app and losing every typed input.
 
 ## Alternatives considered
 
@@ -92,4 +115,4 @@ is the only remainder and stays deferred on the crypto dependency decision.
 `flutter_svg`, so the promotion changes `pubspec.yaml`, not the resolved
 tree. The HTTP tool is the toolbox's only network surface; everything else
 remains offline. New UI strings are bilingual like the rest of the app, and
-the new core files add fifteen tests to `dart test`.
+the new core files add nineteen tests to `dart test`.

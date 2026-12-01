@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:local_transfer/core/core.dart';
 import 'package:test/test.dart';
 
@@ -28,6 +31,21 @@ void main() {
 
     test('rejects malformed XML', () {
       expect(() => xmlFormat('<a><b></a>'), throwsFormatException);
+    });
+
+    test('rejects nesting deeper than the parser can survive', () {
+      // XmlDocument.parse recurses per level; a few thousand nested
+      // elements overflow the stack before our printer's own cap matters.
+      final deep = '${'<a>' * (maxXmlDepth + 1)}x${'</a>' * (maxXmlDepth + 1)}';
+      expect(() => xmlFormat(deep), throwsFormatException);
+      expect(() => xmlMinify(deep), throwsFormatException);
+    });
+
+    test('depth counting ignores comments, CDATA and attributes', () {
+      final tricky =
+          '<r><!-- <a><a> --><![CDATA[<a>]]>'
+          '<b attr="1 > 0"><a/></b></r>';
+      expect(() => xmlFormat(tricky), returnsNormally);
     });
   });
 
@@ -80,6 +98,14 @@ void main() {
       final runs = schedule.nextRuns(DateTime.utc(2026, 3, 1));
       expect(runs.first, DateTime.utc(2028, 2, 29));
     });
+
+    test('a schedule that can never fire returns empty, quickly', () {
+      // February has no 31st — without a search horizon this walked
+      // day-by-day forever.
+      final schedule = CronSchedule.parse('0 0 31 2 *');
+      final runs = schedule.nextRuns(DateTime.utc(2026, 3, 1));
+      expect(runs, isEmpty);
+    });
   });
 
   group('diffLines', () {
@@ -123,6 +149,33 @@ void main() {
         () => httpRequest(method: '', url: 'http://x'),
         throwsArgumentError,
       );
+    });
+
+    test('sends the body as UTF-8 bytes, not Latin-1', () async {
+      // dart:io's request.write defaults to Latin-1; the tester must send
+      // what the doc comment promises.
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final received = <int>[];
+      final subscription = server.listen((request) async {
+        await for (final chunk in request) {
+          received.addAll(chunk);
+        }
+        request.response
+          ..statusCode = 200
+          ..close();
+      });
+      try {
+        final result = await httpRequest(
+          method: 'POST',
+          url: 'http://127.0.0.1:${server.port}/',
+          body: '中文 🚀',
+        );
+        expect(result.statusCode, 200);
+        expect(utf8.decode(received), '中文 🚀');
+      } finally {
+        await subscription.cancel();
+        await server.close(force: true);
+      }
     });
   });
 }

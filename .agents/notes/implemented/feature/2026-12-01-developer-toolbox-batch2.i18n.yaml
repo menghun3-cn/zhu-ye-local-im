@@ -4,5 +4,5 @@
 # translation-pairing verifier:
 #   git hash-object 2026-12-01-developer-toolbox-batch2.md
 #   git hash-object 2026-12-01-developer-toolbox-batch2.zh.md
-2026-12-01-developer-toolbox-batch2.md: de497a78784a5ae4c7dbdbf98768c26c8b9f761b
-2026-12-01-developer-toolbox-batch2.zh.md: fd674bba7f0df7236393e65b79e5148329968edc
+2026-12-01-developer-toolbox-batch2.md: 4d500eccd46de05441fb4482f1bba0df072a6782
+2026-12-01-developer-toolbox-batch2.zh.md: 9a19e246d60e906a026eba4e7ec929726550fe30

@@ -102,7 +102,21 @@ Future<HttpToolResult> _send(
         .timeout(timeout, onTimeout: () => throw TimeoutException('connect'));
     headers.forEach(request.headers.set);
     if (body != null) {
-      request.write(body);
+      // `request.write` encodes with the request's `encoding`, which defaults
+      // to Latin-1 — non-ASCII bodies would silently degrade. Write UTF-8
+      // bytes instead, and declare the charset when the caller did not pick
+      // a Content-Type of their own.
+      final hasContentType = headers.keys.any(
+        (name) => name.toLowerCase() == 'content-type',
+      );
+      if (!hasContentType) {
+        request.headers.contentType = ContentType(
+          'text',
+          'plain',
+          charset: 'utf-8',
+        );
+      }
+      request.add(utf8.encode(body));
     }
     final response = await request.close().timeout(
       timeout,
