@@ -292,3 +292,79 @@ class _DirectionToggle extends StatelessWidget {
     );
   }
 }
+
+/// XML pretty-print / minify with validation.
+class XmlTool extends StatefulWidget {
+  /// Creates the tool.
+  const XmlTool({super.key});
+
+  @override
+  State<XmlTool> createState() => _XmlToolState();
+}
+
+class _XmlToolState extends State<XmlTool> {
+  final _controller = TextEditingController();
+  bool _minify = false;
+  String _output = '';
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _recompute() {
+    final input = _controller.text;
+    if (input.trim().isEmpty) {
+      setState(() {
+        _output = '';
+        _error = null;
+      });
+      return;
+    }
+    try {
+      setState(() {
+        _output = _minify ? xmlMinify(input) : xmlFormat(input);
+        _error = null;
+      });
+    } on FormatException {
+      setState(() {
+        _output = '';
+        _error = AppLocalizations.of(context).devtoolsErrorNotXml;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return ListView(
+      padding: WeChat.pagePadding,
+      children: [
+        _DirectionToggle(
+          encode: !_minify,
+          encodeLabel: l10n.devtoolsFormat,
+          decodeLabel: l10n.devtoolsMinify,
+          onChanged: (pretty) {
+            setState(() => _minify = !pretty);
+            _recompute();
+          },
+        ),
+        const SizedBox(height: WeChat.sectionGap),
+        DevToolInput(
+          label: l10n.devtoolsInput,
+          controller: _controller,
+          onChanged: (_) => _recompute(),
+        ),
+        if (_error != null) DevToolError(_error!),
+        const SizedBox(height: WeChat.sectionGap),
+        DevToolOutput(
+          label: l10n.devtoolsOutput,
+          text: _output,
+          emptyHint: l10n.devtoolsOutputEmpty,
+        ),
+      ],
+    );
+  }
+}

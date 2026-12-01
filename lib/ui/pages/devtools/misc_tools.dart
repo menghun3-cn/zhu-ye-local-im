@@ -211,7 +211,7 @@ class _TimestampToolState extends State<TimestampTool> {
       '${l10n.devtoolsTimestampIsoLocal}: ${c.isoLocal}';
 }
 
-/// Colour format conversion —HEX, RGB and HSL of whatever parses.
+/// Colour format conversion 鈥擧EX, RGB and HSL of whatever parses.
 class ColorTool extends StatefulWidget {
   /// Creates the tool.
   const ColorTool({super.key});
@@ -459,6 +459,87 @@ class _PasswordToolState extends State<PasswordTool> {
           text: _password,
           emptyHint: l10n.devtoolsOutputEmpty,
         ),
+      ],
+    );
+  }
+}
+
+/// The next run times of a five-field cron expression.
+class CronTool extends StatefulWidget {
+  /// Creates the tool.
+  const CronTool({super.key});
+
+  @override
+  State<CronTool> createState() => _CronToolState();
+}
+
+class _CronToolState extends State<CronTool> {
+  final _controller = TextEditingController();
+  List<DateTime>? _runs;
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _recompute(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _runs = null;
+        _error = null;
+      });
+      return;
+    }
+    try {
+      final schedule = CronSchedule.parse(trimmed);
+      setState(() {
+        _runs = schedule.nextRuns(DateTime.now(), count: 5);
+        _error = null;
+      });
+    } on FormatException {
+      setState(() {
+        _runs = null;
+        _error = AppLocalizations.of(context).devtoolsErrorBadCron;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final runs = _runs;
+    return ListView(
+      padding: WeChat.pagePadding,
+      children: [
+        DevToolInput(
+          label: l10n.devtoolsCronExpression,
+          controller: _controller,
+          hint: '*/15 9-18 * * MON-FRI',
+          minLines: 1,
+          maxLines: 2,
+          onChanged: _recompute,
+        ),
+        if (_error != null) DevToolError(_error!),
+        if (runs != null) ...[
+          const SizedBox(height: WeChat.sectionGap),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(WeChat.cardPadding),
+              child: Column(
+                children: [
+                  for (final run in runs)
+                    FactLine(
+                      l10n.devtoolsCronNextRun,
+                      run.toLocal().toString(),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

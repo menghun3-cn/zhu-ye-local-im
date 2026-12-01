@@ -1367,6 +1367,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsToolJson => 'JSON';
 
   @override
+  String get devtoolsToolXml => 'XML';
+
+  @override
   String get devtoolsToolHash => 'Hash';
 
   @override
@@ -1374,6 +1377,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get devtoolsToolTimestamp => 'Timestamp';
+
+  @override
+  String get devtoolsToolCron => 'Cron';
 
   @override
   String get devtoolsToolColor => 'Color';
@@ -1388,7 +1394,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsToolRegex => 'Regex';
 
   @override
+  String get devtoolsToolDiff => 'Diff';
+
+  @override
   String get devtoolsToolQr => 'QR code';
+
+  @override
+  String get devtoolsToolHttp => 'HTTP';
 
   @override
   String get devtoolsTimestampHint => 'Unix timestamp or ISO 8601 time';
@@ -1519,10 +1531,49 @@ class AppLocalizationsEn extends AppLocalizations {
       'These options cannot produce a password';
 
   @override
-  String get devtoolsErrorTimestamp => 'Not a recognizable timestamp';
+  String get devtoolsErrorNotXml => 'Not valid XML';
 
   @override
-  String get devtoolsErrorColor => 'Not a recognizable colour';
+  String get devtoolsErrorBadCron => 'Not a valid cron expression';
+
+  @override
+  String get devtoolsErrorDiffTooLarge =>
+      'Too much text to diff — each side is limited to 1500 lines';
+
+  @override
+  String devtoolsErrorHttpFailed(String detail) {
+    return 'Request failed: $detail';
+  }
+
+  @override
+  String get devtoolsDiffBefore => 'Before';
+
+  @override
+  String get devtoolsDiffAfter => 'After';
+
+  @override
+  String get devtoolsCronExpression => 'Cron expression';
+
+  @override
+  String get devtoolsCronNextRun => 'Next run';
+
+  @override
+  String get devtoolsHttpUrl => 'URL';
+
+  @override
+  String get devtoolsHttpHeaders => 'Headers — one per line, Name: value';
+
+  @override
+  String get devtoolsHttpBody => 'Body';
+
+  @override
+  String get devtoolsHttpSend => 'Send';
+
+  @override
+  String get devtoolsHttpSending => 'Sending…';
+
+  @override
+  String get devtoolsHttpTruncated => 'response truncated at 5 MB';
 
   @override
   String get back => 'Back';

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../wechat/theme.dart';
 import 'codec_tools.dart';
+import 'http_tool.dart';
 import 'misc_tools.dart';
 import 'qr_tool.dart';
 import 'text_tools.dart';
@@ -85,6 +86,11 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
       builder: () => const JsonTool(),
     ),
     _ToolEntry(
+      icon: Icons.code,
+      title: l10n.devtoolsToolXml,
+      builder: () => const XmlTool(),
+    ),
+    _ToolEntry(
       icon: Icons.fingerprint,
       title: l10n.devtoolsToolHash,
       builder: () => const HashTool(),
@@ -98,6 +104,11 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
       icon: Icons.schedule,
       title: l10n.devtoolsToolTimestamp,
       builder: () => const TimestampTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.alarm,
+      title: l10n.devtoolsToolCron,
+      builder: () => const CronTool(),
     ),
     _ToolEntry(
       icon: Icons.palette_outlined,
@@ -120,9 +131,19 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
       builder: () => const RegexTool(),
     ),
     _ToolEntry(
+      icon: Icons.difference,
+      title: l10n.devtoolsToolDiff,
+      builder: () => const DiffTool(),
+    ),
+    _ToolEntry(
       icon: Icons.qr_code_2,
       title: l10n.devtoolsToolQr,
       builder: () => const QrTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.http,
+      title: l10n.devtoolsToolHttp,
+      builder: () => const HttpTool(),
     ),
   ];
 

@@ -107,6 +107,12 @@ dependencies:
   flutter_colorpicker: ^1.1.0
   qr_flutter: ^4.1.0
 
+  # XML parsing for the developer toolbox's format/minify tool. Already in
+  # the tree transitively through flutter_svg; declared directly because
+  # importing a transitive dependency is what depend_on_referenced_packages
+  # exists to catch.
+  xml: ^7.0.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
