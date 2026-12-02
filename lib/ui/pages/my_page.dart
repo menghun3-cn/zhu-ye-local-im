@@ -108,6 +108,7 @@ class MyPage extends StatefulWidget {
     this.installSession,
     this.openAboutRequests = 0,
     this.onUpdateBusyChanged,
+    this.isVisible = true,
   });
 
   /// The platform facts a page needs but the controller does not carry.
@@ -141,6 +142,15 @@ class MyPage extends StatefulWidget {
   /// the closing hand-over is in flight a second press must not be possible.
   final ValueChanged<bool>? onUpdateBusyChanged;
 
+  /// Whether this page is the surface the shell is currently showing.
+  ///
+  /// The shell keeps every surface alive in an `IndexedStack`, so a widget
+  /// can only offer "the system back button does something here" while it is
+  /// on stage. When [isVisible] is false the `PopScope` below must not hold
+  /// the route — otherwise the back button would be swallowed on every tab
+  /// and a hidden sub-page would eat presses meant for the visible surface.
+  final bool isVisible;
+
   @override
   State<MyPage> createState() => _MyPageState();
 }
@@ -149,12 +159,15 @@ class _MyPageState extends State<MyPage> {
   /// Which sub-page is currently shown, or null for the card list.
   _SubPage? _currentSubPage;
 
-  /// Whether the developer toolbox currently has one of its tools open.
+  /// The index of the developer-toolbox tool currently open, or null.
   ///
   /// The toolbox navigates one level deeper than this page's own sub-page
   /// chrome, so while a tool is open the outer header steps aside — two
   /// back arrows on screen would offer two different "back" destinations.
-  bool _devtoolsToolOpen = false;
+  /// The index lives here rather than inside [DevtoolsPage] so that this
+  /// page's single `PopScope` can step the system back button through both
+  /// levels: tool → tool list → card list → app exit.
+  int? _devtoolsToolIndex;
 
   /// Tells the rail whether the About card's own check is in flight.
   void _reportBusy(bool busy) => widget.onUpdateBusyChanged?.call(busy);
@@ -177,13 +190,13 @@ class _MyPageState extends State<MyPage> {
 
   /// Opens a sub-page.
   void _openSubPage(_SubPage page) {
-    _devtoolsToolOpen = false;
+    _devtoolsToolIndex = null;
     setState(() => _currentSubPage = page);
   }
 
   /// Closes the current sub-page and returns to the card list.
   void _closeSubPage() {
-    _devtoolsToolOpen = false;
+    _devtoolsToolIndex = null;
     setState(() => _currentSubPage = null);
   }
 
@@ -194,12 +207,43 @@ class _MyPageState extends State<MyPage> {
     final incoming =
         controller.incomingDirectory ?? widget.seams.defaultIncomingDirectory;
 
-    // If a sub-page is open, show it with a back button
-    if (_currentSubPage != null) {
-      return _buildSubPage(context, l10n, controller, incoming);
-    }
+    final content = _currentSubPage != null
+        ? _buildSubPage(context, l10n, controller, incoming)
+        : _buildCardList(context, l10n, controller, incoming);
 
-    // Otherwise show the card list
+    // This page's sub-pages are in-page navigation, not routes, so without
+    // this the system back button would leave the whole app — taking every
+    // typed input with it. PopScope turns it into "one level up": an open
+    // toolbox tool closes to the tool list, any other sub-page closes to the
+    // card list, and the card list itself pops the route as before.
+    //
+    // The shell keeps every surface alive in an IndexedStack, so the gate is
+    // only closed while this page is actually on stage: a hidden My page must
+    // never hold the route, or the back button would stop exiting the app on
+    // every other tab and a press would silently close a sub-page nobody can
+    // see.
+    return PopScope(
+      canPop: !(widget.isVisible && _currentSubPage != null),
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_currentSubPage == _SubPage.devtools &&
+            _devtoolsToolIndex != null) {
+          setState(() => _devtoolsToolIndex = null);
+        } else {
+          _closeSubPage();
+        }
+      },
+      child: content,
+    );
+  }
+
+  /// Builds the card list — the page's default surface.
+  Widget _buildCardList(
+    BuildContext context,
+    AppLocalizations l10n,
+    LocalTransferController controller,
+    String? incoming,
+  ) {
     return ListView(
       padding: WeChat.pagePadding,
       children: [
@@ -314,12 +358,13 @@ class _MyPageState extends State<MyPage> {
         children: [
           // The toolbox's own header takes over while a tool is open, so
           // exactly one back arrow is on screen at a time.
-          if (!_devtoolsToolOpen)
+          if (_devtoolsToolIndex == null)
             SubPageHeader(title: l10n.devtoolsTitle, onBack: _closeSubPage),
           Expanded(
             child: DevtoolsPage(
-              onBack: _closeSubPage,
-              onOpenChanged: (open) => setState(() => _devtoolsToolOpen = open),
+              openToolIndex: _devtoolsToolIndex,
+              onOpenToolIndexChanged: (index) =>
+                  setState(() => _devtoolsToolIndex = index),
             ),
           ),
         ],

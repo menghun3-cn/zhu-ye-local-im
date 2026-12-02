@@ -35,26 +35,38 @@ class _ToolEntry {
 class DevtoolsPage extends StatefulWidget {
   /// Creates the toolbox page.
   ///
-  /// [onBack] is the way out of the toolbox itself — the My page's sub-page
-  /// mechanism passes its close callback so the system back button steps
-  /// out one level at a time instead of leaving the app. [onOpenChanged]
-  /// reports whether a tool is open so the parent can show exactly one
-  /// back affordance at a time.
-  const DevtoolsPage({super.key, this.onBack, this.onOpenChanged});
+  /// The open tool is controlled from above when [onOpenToolIndexChanged]
+  /// is provided: the My page owns the index so that its single `PopScope`
+  /// can step the system back button through both navigation levels. Without
+  /// the callback the page keeps the index itself, which is what a standalone
+  /// use (and the widget tests) wants.
+  const DevtoolsPage({
+    super.key,
+    this.openToolIndex,
+    this.onOpenToolIndexChanged,
+  });
 
-  /// Called when the system back button is pressed on the tool list.
-  final VoidCallback? onBack;
+  /// The open tool's index, or null for the list. Only read while
+  /// [onOpenToolIndexChanged] is set.
+  final int? openToolIndex;
 
-  /// Called with true when a tool opens and false when the list returns.
-  final ValueChanged<bool>? onOpenChanged;
+  /// Called with the new open index — null included — whenever navigation
+  /// inside the toolbox changes level.
+  final ValueChanged<int?>? onOpenToolIndexChanged;
 
   @override
   State<DevtoolsPage> createState() => _DevtoolsPageState();
 }
 
 class _DevtoolsPageState extends State<DevtoolsPage> {
-  /// The index of the open tool, or null for the list.
-  int? _open;
+  /// The index this page tracks itself when nobody above controls it.
+  int? _openFallback;
+
+  /// The open tool's index: the parent's when it controls navigation,
+  /// this page's own otherwise.
+  int? get _open => widget.onOpenToolIndexChanged == null
+      ? _openFallback
+      : widget.openToolIndex;
 
   List<_ToolEntry> _tools(AppLocalizations l10n) => [
     _ToolEntry(
@@ -115,30 +127,20 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
   ];
 
   void _setOpen(int? index) {
-    setState(() => _open = index);
-    widget.onOpenChanged?.call(index != null);
+    setState(() => _openFallback = index);
+    widget.onOpenToolIndexChanged?.call(index);
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final open = _open;
-    // The toolbox is in-page navigation, not routes, so the system back
-    // button would otherwise leave the whole app — taking every typed input
-    // with it. PopScope turns it into "one level up": an open tool closes
-    // to the list, the list closes to the My page's cards.
-    return PopScope(
-      canPop: open == null && widget.onBack == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (open != null) {
-          _setOpen(null);
-        } else {
-          widget.onBack?.call();
-        }
-      },
-      child: open != null ? _buildTool(l10n, open) : _buildList(l10n),
-    );
+    // No PopScope here on purpose: this page lives inside the shell's
+    // IndexedStack, so a PopScope registered at this depth would intercept
+    // the system back button on *every* tab. The My page owns the single
+    // PopScope for the whole sub-page stack and reaches this level through
+    // [DevtoolsPage.onOpenToolIndexChanged].
+    return open != null ? _buildTool(l10n, open) : _buildList(l10n);
   }
 
   Widget _buildTool(AppLocalizations l10n, int open) {

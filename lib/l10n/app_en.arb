@@ -622,6 +622,7 @@
   "devtoolsErrorNotBase64": "Not valid Base64",
   "devtoolsErrorBadUrlEncoding": "Not valid URL encoding",
   "devtoolsErrorNotJson": "Not valid JSON",
+  "devtoolsErrorJsonTooComplex": "Valid JSON, but too deeply nested or with a number this tool cannot represent",
   "devtoolsErrorBadPattern": "Invalid regular expression",
   "devtoolsErrorPasswordOptions": "These options cannot produce a password",
   "devtoolsErrorTimestamp": "Not a recognizable timestamp",

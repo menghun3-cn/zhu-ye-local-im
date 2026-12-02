@@ -2635,6 +2635,12 @@ abstract class AppLocalizations {
   /// **'Not valid JSON'**
   String get devtoolsErrorNotJson;
 
+  /// No description provided for @devtoolsErrorJsonTooComplex.
+  ///
+  /// In en, this message translates to:
+  /// **'Valid JSON, but too deeply nested or with a number this tool cannot represent'**
+  String get devtoolsErrorJsonTooComplex;
+
   /// No description provided for @devtoolsErrorBadPattern.
   ///
   /// In en, this message translates to:

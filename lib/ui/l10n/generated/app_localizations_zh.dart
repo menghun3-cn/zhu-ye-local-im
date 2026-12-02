@@ -1434,6 +1434,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsErrorNotJson => '不是合法的 JSON';
 
   @override
+  String get devtoolsErrorJsonTooComplex => 'JSON 格式有效，但嵌套过深或包含无法精确表示的数字';
+
+  @override
   String get devtoolsErrorBadPattern => '正则表达式无效';
 
   @override

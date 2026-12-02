@@ -17,9 +17,15 @@ Status: implemented
 「我的」页新增「开发者工具箱」卡片，点开是 `DevtoolsPage`——与其他卡片
 一样走 `_SubPage` 子页机制。工具箱内部自带一层导航：工具列表，再进某个
 工具时用一条更窄的返回头。由于工具箱是在页面内导航而非走路由，
-`PopScope` 把系统返回键变成「退一层」——打开的工具回到列表，列表触发
-「我的」页的关闭回调——`onOpenChanged` 在工具打开期间隐藏「我的」页自己的
-`SubPageHeader`，保证屏幕上永远只有一条返回路径。
+系统返回键需要 `PopScope`——但它不能放在 `DevtoolsPage` 里：外壳用
+`IndexedStack` 让所有页面同时存活，那个深度的 `PopScope` 会在*每个*
+标签页上扣住路由的返回键，藏起来的工具箱会吃掉本属于可见页面的按键。
+作用域因此放在拥有全部子页的「我的」页上，由 `MyPage.isVisible`——由
+外壳的选中索引喂入——在页面离屏时放开闸门。一个作用域把按键逐层
+走完：打开的工具 → 工具列表 → 卡片列表；工具的打开索引上收到
+`MyPage`（`openToolIndex` / `onOpenToolIndexChanged`）让作用域能够
+触及它；工具打开期间外层 `SubPageHeader` 让位，屏幕上永远只有一条
+返回路径。
 
 工具箱分批交付。本次落地框架加上只需要 Dart SDK 和 `pubspec.yaml` 里已有
 依赖的工具：Base64、URL 组件编解码、JSON 格式化/压缩、MD5/SHA 哈希
@@ -52,8 +58,12 @@ CPU，而 `RegExp` 没有中断一次运行中匹配的办法。`regexScan` 因�
 并发 ReDoS 把应用冻住数分钟）。并发因此被封顶——UI 同时只跑一个扫描，
 中间输入合并成一次排队重跑；`regexScan` 本身最多放行核数一半的
 isolate，等不到额度的扫描在 deadline 内以 `TimeoutException` 失败，
-而不是迟到才 spawn。同一次扫描统计全部匹配数但只保留前 500 条，
-百万级匹配不会灌爆 widget 树；标题仍显示真实总数。Dart `RegExp` 提供的
+而不是迟到才 spawn。排队等待、isolate 启动与扫描本身共用同一个
+`Stopwatch` 计量的 deadline——两次顺序的 `timeout` 会悄悄翻倍。
+同一次扫描统计全部匹配数但只保留前 500 条，
+百万级匹配不会灌爆 widget 树；标题仍显示真实总数。结果卡最多渲染
+100 条、每条 500 字符——复制按钮仍带走全部保留匹配——因为五百条
+不设限的 `SelectableText` 实测要数秒才能排版。Dart `RegExp` 提供的
 全部四个标志——区分大小写、`multiLine`、`dotAll`、`unicode`——都以
 chip 形式暴露并传入 isolate。
 
@@ -65,7 +75,10 @@ JSON 工具为解码器无法优雅应对的两种失败形态加了护栏。解
 （`9223372036854775808` 会回来变成 `...6000.0`，`1e999` 则以
 `JsonUnsupportedObjectError` 逃逸）。`jsonMinify` 则不经解码直接剥离
 空白，任何字面量——包括大整数——逐字节保留；它仍解码一次做校验，
-且只有 `FormatException` 会到达调用方。
+且只有 `FormatException` 会到达调用方。护栏拒绝抛出
+`DevtoolsTooComplexException`（`FormatException` 的子类），让工具能说
+「JSON 格式有效，但嵌套过深或包含无法表示的数字」，而不是误导性的
+「不是合法的 JSON」——XML 工具的深度上限做同样区分。
 
 两个值得记录的细节。时间戳解析器按*数量级*而不是位数判断 Unix 单位
 ——小于 10^10 是秒（十位数覆盖到 2286 年，而十一个位按秒读会落到

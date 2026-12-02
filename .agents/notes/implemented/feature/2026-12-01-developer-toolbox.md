@@ -21,10 +21,18 @@ A 「开发者工具箱」 card on the My page opens `DevtoolsPage`, a sub-page 
 the same `_SubPage` mechanism the other cards use. Inside it the toolbox
 keeps its own one-level navigation: the tool list, then the open tool behind
 a narrower back header. Because the toolbox navigates in-page rather than
-through routes, a `PopScope` turns the system back button into "one level
-up" — an open tool closes to the list, the list invokes the My page's close
-callback — and `onOpenChanged` hides the My page's own `SubPageHeader` while
-a tool is open, so exactly one back arrow is ever on screen.
+through routes, the system back button needs a `PopScope` — but it cannot
+live inside `DevtoolsPage`: the shell keeps every surface alive in an
+`IndexedStack`, and a `PopScope` at that depth would hold the route's back
+button on *every* tab, so a hidden toolbox would eat presses meant for the
+visible surface. The scope therefore sits on the My page, the level that
+owns all of its sub-pages, and `MyPage.isVisible` — fed by the shell's
+selected index — closes the gate while the page is offstage. One scope
+steps the button through every level — open tool → tool list → card list —
+with the toolbox's open index lifted into `MyPage` (`openToolIndex` /
+`onOpenToolIndexChanged`) so the scope can reach it; while a tool is open
+the outer `SubPageHeader` steps aside, so exactly one back arrow is ever on
+screen.
 
 The toolbox ships in batches. This change lands the framework plus the tools
 that need nothing beyond the Dart SDK and dependencies already in
@@ -70,9 +78,14 @@ ReDoS scans froze the app for minutes). Concurrency is therefore capped —
 the UI runs a single scan at a time and merges intermediate inputs into one
 queued rerun, while `regexScan` itself admits at most half the cores'
 worth of isolates; a scan that cannot start within its deadline fails as
-`TimeoutException` instead of spawning late. The same scan counts every
+`TimeoutException` instead of spawning late. Queue wait, isolate spawn and
+the scan itself draw from one `Stopwatch`-measured deadline — two sequential
+`timeout` calls would silently double it. The same scan counts every
 match but keeps only the first 500, so a million-match pattern cannot flood
-the widget tree; the header still reports the true total. All four `RegExp`
+the widget tree; the header still reports the true total. The result card
+renders at most 100 matches of 500 characters each — every kept match is
+still copied in full — because five hundred unbounded `SelectableText`s
+were measured taking seconds to lay out. All four `RegExp`
 flags the engine offers — case sensitivity, `multiLine`, `dotAll`,
 `unicode` — are exposed as chips and forwarded into the isolate.
 
@@ -87,6 +100,10 @@ silently rewrite them (`9223372036854775808` would come back as
 `jsonMinify` instead strips whitespace without decoding for output, so every
 literal — big integers included — survives byte for byte; it still decodes
 once for validation, and only `FormatException` reaches the caller.
+Guard rejections throw `DevtoolsTooComplexException`, a `FormatException`
+subtype, so the tool can say "valid JSON, but too deeply nested or with a
+number it cannot represent" instead of the misleading "not JSON" — the
+same distinction the XML tool's depth cap makes.
 
 Two details worth recording. The timestamp parser decides the Unix unit by
 *magnitude* — below 10^10 seconds (ten digits reaches the year 2286, while

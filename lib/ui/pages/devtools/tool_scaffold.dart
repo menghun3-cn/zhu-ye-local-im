@@ -156,15 +156,7 @@ class DevToolOutput extends StatelessWidget {
     final colors = WeChatColors.of(context);
     final hasText = text.isNotEmpty;
     final truncated = text.length > maxDisplayChars;
-    var displayText = truncated ? text.substring(0, maxDisplayChars) : text;
-    // A cut that lands inside a surrogate pair would render a lone surrogate;
-    // dropping the dangling high half keeps the preview clean.
-    if (truncated && displayText.isNotEmpty) {
-      final last = displayText.codeUnitAt(displayText.length - 1);
-      if (last >= 0xD800 && last <= 0xDBFF) {
-        displayText = displayText.substring(0, displayText.length - 1);
-      }
-    }
+    final displayText = devToolDisplayText(text);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(WeChat.cardPadding),
@@ -214,6 +206,28 @@ class DevToolOutput extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The head of [text] that is safe to hand to a text renderer.
+///
+/// [DevToolOutput] applies this to everything it shows, and any other spot
+/// that renders tool output must apply it too: `SelectableText` has no
+/// layout budget of its own, and a single-line megabyte of text freezes the
+/// page for minutes. A cut that lands inside a surrogate pair drops the
+/// dangling high half so the preview never shows a lone surrogate.
+String devToolDisplayText(
+  String text, {
+  int maxChars = DevToolOutput.maxDisplayChars,
+}) {
+  if (text.length <= maxChars) return text;
+  var head = text.substring(0, maxChars);
+  if (head.isNotEmpty) {
+    final last = head.codeUnitAt(head.length - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) {
+      head = head.substring(0, head.length - 1);
+    }
+  }
+  return head;
 }
 
 /// Puts [text] on the clipboard and confirms — or reports the failure.

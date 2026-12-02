@@ -1506,6 +1506,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsErrorNotJson => 'Not valid JSON';
 
   @override
+  String get devtoolsErrorJsonTooComplex =>
+      'Valid JSON, but too deeply nested or with a number this tool cannot represent';
+
+  @override
   String get devtoolsErrorBadPattern => 'Invalid regular expression';
 
   @override

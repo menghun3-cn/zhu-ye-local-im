@@ -128,6 +128,16 @@ class _RegexToolState extends State<RegexTool> {
   bool _scanning = false;
   _RegexArgs? _queued;
 
+  /// How many matches the result card renders, and how much of each.
+  ///
+  /// `regexScan` keeps up to `regexScanMaxKeep` matches and a single match
+  /// can be as long as the whole input — rendering all of them as unbounded
+  /// `SelectableText`s is what made a 500-match result take seconds to lay
+  /// out. These caps bound only what is *shown*: the copy button still
+  /// carries every kept match in full.
+  static const int _displayMaxMatches = 100;
+  static const int _displayMatchChars = 500;
+
   @override
   void dispose() {
     _patternController.dispose();
@@ -215,6 +225,11 @@ class _RegexToolState extends State<RegexTool> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scan = _scanResult;
+    // The matches are formatted once per build: the list below renders a
+    // bounded head of them, and the copy button still needs the full set.
+    final formattedMatches = scan == null
+        ? const <String>[]
+        : [for (final match in scan.matches) _formatMatch(match)];
     return ListView(
       padding: WeChat.pagePadding,
       children: [
@@ -300,7 +315,7 @@ class _RegexToolState extends State<RegexTool> {
                           visualDensity: VisualDensity.compact,
                           onPressed: () => copyDevToolText(
                             context,
-                            scan.matches.map(_formatMatch).join('\n'),
+                            formattedMatches.join('\n'),
                           ),
                         ),
                     ],
@@ -314,16 +329,33 @@ class _RegexToolState extends State<RegexTool> {
                         padding: const EdgeInsets.only(bottom: 4),
                         child: HintText(l10n.devtoolsRegexTruncated),
                       ),
-                    for (final match in scan.matches)
+                    for (final text in formattedMatches.take(
+                      _displayMaxMatches,
+                    ))
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: SelectableText(
-                          _formatMatch(match),
+                          // Each match gets the same display budget a tool
+                          // output gets — a `.*` match can be as long as the
+                          // input, and five hundred of those laid out at
+                          // once is what froze the page.
+                          devToolDisplayText(
+                            text,
+                            maxChars: _displayMatchChars,
+                          ),
                           style: TextStyle(
                             fontSize: WeChat.fontSizeInput,
                             color: WeChatColors.of(context).bubbleText,
                           ),
                         ),
+                      ),
+                    if (formattedMatches.length > _displayMaxMatches ||
+                        formattedMatches.any(
+                          (text) => text.length > _displayMatchChars,
+                        ))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: HintText(l10n.devtoolsOutputTruncated),
                       ),
                   ],
                 ],

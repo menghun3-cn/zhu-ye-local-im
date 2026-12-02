@@ -445,6 +445,7 @@
   "devtoolsErrorNotBase64": "不是合法的 Base64",
   "devtoolsErrorBadUrlEncoding": "URL 编码无效",
   "devtoolsErrorNotJson": "不是合法的 JSON",
+  "devtoolsErrorJsonTooComplex": "JSON 格式有效，但嵌套过深或包含无法精确表示的数字",
   "devtoolsErrorBadPattern": "正则表达式无效",
   "devtoolsErrorPasswordOptions": "当前选项无法生成密码",
   "devtoolsErrorTimestamp": "无法识别的时间戳",

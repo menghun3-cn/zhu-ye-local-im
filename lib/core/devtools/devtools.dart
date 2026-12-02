@@ -60,6 +60,19 @@ String urlDecodeComponent(String encoded) => Uri.decodeComponent(encoded);
 /// string cannot confuse it.
 const int jsonMaxDepth = 512;
 
+/// A [FormatException] for input that *is* the format but is beyond what the
+/// tool will process — nesting past the depth cap, a number the format
+/// cannot carry exactly.
+///
+/// Kept distinct from a syntax [FormatException] because the UI must not
+/// call `{"a":` + 600 nested arrays "not JSON": it parses fine, it is just
+/// deeper than a recursive printer survives. The catch sites tell the two
+/// apart by type, not by matching message text.
+class DevtoolsTooComplexException extends FormatException {
+  /// Creates the exception with [message].
+  DevtoolsTooComplexException(super.message);
+}
+
 /// Re-serializes [input] as indented JSON.
 ///
 /// Throws [FormatException] when [input] is not JSON — including input that
@@ -128,7 +141,7 @@ void _checkJson(String input, {required bool checkNumbers}) {
       // '{' or '['
       depth++;
       if (depth > jsonMaxDepth) {
-        throw const FormatException('JSON nested too deeply');
+        throw DevtoolsTooComplexException('JSON nested too deeply');
       }
     } else if (c == 0x7D || c == 0x5D) {
       depth--;
@@ -158,17 +171,17 @@ void _checkJsonNumber(String token) {
     // An integer literal that does not fit int64 decodes to a double and
     // re-encodes with different digits — refuse rather than corrupt.
     if (int.tryParse(token) == null) {
-      throw const FormatException('JSON integer out of range');
+      throw DevtoolsTooComplexException('JSON integer out of range');
     }
     return;
   }
   final value = double.tryParse(token);
   if (value == null || value.isInfinite || value.isNaN) {
-    throw const FormatException('JSON number out of range');
+    throw DevtoolsTooComplexException('JSON number out of range');
   }
   if (value == 0 && RegExp(r'[1-9]').hasMatch(token)) {
     // Underflow: `1e-999` is a nonzero literal that decodes to 0.0.
-    throw const FormatException('JSON number out of range');
+    throw DevtoolsTooComplexException('JSON number out of range');
   }
 }
 
@@ -685,6 +698,10 @@ Future<RegexScan> regexScan(
   Duration timeout = const Duration(seconds: 5),
   int maxKeep = regexScanMaxKeep,
 }) async {
+  // One deadline for the whole call: the queue wait, the isolate spawn and
+  // the scan itself all draw from the same [timeout] budget. Two sequential
+  // `timeout` calls would silently double it.
+  final deadline = Stopwatch()..start();
   await _acquireRegexScanSlot(timeout);
   try {
     final port = ReceivePort();
@@ -699,7 +716,11 @@ Future<RegexScan> regexScan(
       port.sendPort,
     ]);
     try {
-      final reply = await port.first.timeout(timeout);
+      final remaining = timeout - deadline.elapsed;
+      if (remaining <= Duration.zero) {
+        throw TimeoutException('regex scan', timeout);
+      }
+      final reply = await port.first.timeout(remaining);
       final fields = reply as List<Object?>;
       if (fields[0] == 'error') {
         throw FormatException(fields[1] as String);
