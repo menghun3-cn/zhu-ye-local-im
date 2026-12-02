@@ -367,6 +367,10 @@ class _HomeShellState extends State<HomeShell> {
         installSession: _installSession,
         openAboutRequests: _aboutRequests,
         onUpdateBusyChanged: _setUpdateLocked,
+        // The shell keeps every surface alive in the IndexedStack below, so
+        // "this page is on stage" is the only honest answer to whether its
+        // PopScope may hold the route's back button.
+        isVisible: _index == _mySurface,
       ),
     ];
     // The surfaces, in the order both layouts show them. One list rather
