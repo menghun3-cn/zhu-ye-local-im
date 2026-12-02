@@ -113,6 +113,29 @@ void main() {
       expect(runs.first, DateTime.utc(2026, 3, 6));
     });
 
+    test('a step covering the whole domain counts as unrestricted', () {
+      // `*/1` matches every day — treating it as "restricted" would trip
+      // the either-match OR rule and fire daily instead of Mondays only.
+      final schedule = CronSchedule.parse('0 0 */1 * MON');
+      final runs = schedule.nextRuns(DateTime.utc(2026, 12, 2));
+      expect(runs.take(3), [
+        DateTime.utc(2026, 12, 7),
+        DateTime.utc(2026, 12, 14),
+        DateTime.utc(2026, 12, 21),
+      ]);
+    });
+
+    test('a partial step stays restricted under the OR rule', () {
+      // `*/2` covers only odd days-of-month — still restricted, so the
+      // either-match rule applies: odd doms OR Mondays.
+      final schedule = CronSchedule.parse('0 0 */2 * MON');
+      final runs = schedule.nextRuns(DateTime.utc(2026, 12, 2));
+      // Dec 3 is the 3rd (odd) — before the next Monday on the 7th.
+      expect(runs.first, DateTime.utc(2026, 12, 3));
+      expect(runs[1], DateTime.utc(2026, 12, 5));
+      expect(runs[2], DateTime.utc(2026, 12, 7));
+    });
+
     test('leap-day schedule still answers', () {
       final schedule = CronSchedule.parse('0 0 29 2 *');
       final runs = schedule.nextRuns(DateTime.utc(2026, 3, 1));
@@ -243,6 +266,54 @@ void main() {
         ),
         throwsA(isA<FormatException>()),
       );
+    });
+
+    test('decodes the response body under its declared charset', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final subscription = server.listen((request) {
+        request.response
+          ..statusCode = 200
+          ..headers.contentType = ContentType(
+            'text',
+            'plain',
+            charset: 'iso-8859-1',
+          )
+          ..add([0x68, 0xE9, 0x6C, 0x6C, 0x6F]) // "héllo" in latin1
+          ..close();
+      });
+      try {
+        final result = await httpRequest(
+          method: 'GET',
+          url: 'http://127.0.0.1:${server.port}/',
+        );
+        expect(result.body, 'héllo');
+      } finally {
+        await subscription.cancel();
+        await server.close(force: true);
+      }
+    });
+
+    test('caps runaway response headers and says so', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final subscription = server.listen((request) {
+        for (var i = 0; i < 5005; i++) {
+          request.response.headers.add('x-flood-$i', 'v');
+        }
+        request.response
+          ..statusCode = 200
+          ..close();
+      });
+      try {
+        final result = await httpRequest(
+          method: 'GET',
+          url: 'http://127.0.0.1:${server.port}/',
+        );
+        expect(result.headers.length, maxResponseHeaders);
+        expect(result.headersTruncated, isTrue);
+      } finally {
+        await subscription.cancel();
+        await server.close(force: true);
+      }
     });
   });
 }

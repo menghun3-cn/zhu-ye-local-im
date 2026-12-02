@@ -412,6 +412,13 @@ class _DiffToolState extends State<DiffTool> {
   }
 }
 
+/// How much of one diff line is rendered. `diffLines` bounds the line
+/// *count*, not the line length — a single-line megabyte file would hand
+/// one `Text` widget a million characters. The cut line gets an ellipsis
+/// so the display never pretends the content ended there; the copy button
+/// still carries every line in full.
+const int _diffLineDisplayChars = 500;
+
 /// One diff line as plain text — the same prefix the coloured row shows,
 /// minus the colour, for the copy button.
 String _diffPlainText(DiffLine line) {
@@ -451,12 +458,17 @@ class _DiffRow extends StatelessWidget {
         colors.brandSoft,
       ),
     };
+    final shown = line.text.isEmpty
+        ? ' '
+        : line.text.length > _diffLineDisplayChars
+        ? '${devToolDisplayText(line.text, maxChars: _diffLineDisplayChars)}…'
+        : line.text;
     return Container(
       width: double.infinity,
       color: background,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Text(
-        '$prefix ${line.text.isEmpty ? ' ' : line.text}',
+        '$prefix $shown',
         style: TextStyle(
           fontSize: WeChat.fontSizeMeta,
           fontFamily: 'monospace',

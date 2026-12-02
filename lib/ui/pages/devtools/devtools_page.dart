@@ -281,10 +281,11 @@ class _ToolCard extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              // `brand`, not `brandStrong`: the strong variant means
-              // "clickable brand action", and a static launcher icon is
-              // decoration — `brand` is the identity/mark colour.
-              Icon(icon, size: 30, color: colors.brand),
+              // `brandStrong`, not `brand`: the tile *is* a clickable brand
+              // action, and plain `brand` green on the card measures ~2.4:1
+              // — under the 3:1 a meaningful glyph needs. The strong
+              // variant clears AA in both themes.
+              Icon(icon, size: 30, color: colors.brandStrong),
               const SizedBox(height: 8),
               Text(
                 title,

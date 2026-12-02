@@ -31,10 +31,20 @@ class CronSchedule {
     if (fields.length != 5) {
       throw const FormatException('Expected five fields');
     }
+    final daysOfMonth = _parseField(fields[2], 1, 31, const {}, 'day-of-month');
+    final daysOfWeek = _parseField(fields[4], 0, 7, const {
+      'SUN': 0,
+      'MON': 1,
+      'TUE': 2,
+      'WED': 3,
+      'THU': 4,
+      'FRI': 5,
+      'SAT': 6,
+    }, 'day-of-week');
     return CronSchedule._(
       minutes: _parseField(fields[0], 0, 59, const {}, 'minute'),
       hours: _parseField(fields[1], 0, 23, const {}, 'hour'),
-      daysOfMonth: _parseField(fields[2], 1, 31, const {}, 'day-of-month'),
+      daysOfMonth: daysOfMonth,
       months: _parseField(fields[3], 1, 12, const {
         'JAN': 1,
         'FEB': 2,
@@ -49,17 +59,13 @@ class CronSchedule {
         'NOV': 11,
         'DEC': 12,
       }, 'month'),
-      daysOfWeek: _parseField(fields[4], 0, 7, const {
-        'SUN': 0,
-        'MON': 1,
-        'TUE': 2,
-        'WED': 3,
-        'THU': 4,
-        'FRI': 5,
-        'SAT': 6,
-      }, 'day-of-week'),
-      domRestricted: !_isWildcard(fields[2]),
-      dowRestricted: !_isWildcard(fields[4]),
+      daysOfWeek: daysOfWeek,
+      // "Restricted" is semantic, not textual: `*/1` parses to every value
+      // and must behave like `*`, or `0 0 */1 * MON` would fire daily
+      // under the either-match rule instead of on Mondays only. A field
+      // whose set covers its whole domain restricts nothing.
+      domRestricted: !_coversWholeDomain(daysOfMonth, 1, 31),
+      dowRestricted: !_coversWholeDomain(daysOfWeek, 0, 6),
     );
   }
 
@@ -70,8 +76,9 @@ class CronSchedule {
   final Set<int> daysOfMonth;
   final Set<int> daysOfWeek;
 
-  /// Whether each day field was restricted — the input to cron's
-  /// either-match rule.
+  /// Whether each day field actually restricts the day set — semantic,
+  /// not textual: `*/1` covers every day and counts as unrestricted, the
+  /// input to cron's either-match rule.
   final bool domRestricted;
   final bool dowRestricted;
 
@@ -247,7 +254,11 @@ class CronSchedule {
     return null;
   }
 
-  static bool _isWildcard(String field) => field == '*';
+  /// Whether [values] contains every value in `[min, max]` — the semantic
+  /// definition of "unrestricted" for the either-match day rule. Values
+  /// are parser-bounded, so the count alone decides.
+  static bool _coversWholeDomain(Set<int> values, int min, int max) =>
+      values.length == max - min + 1;
 
   /// Parses one cron field into its set of allowed values.
   ///

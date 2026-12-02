@@ -1598,6 +1598,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsHttpTruncated => 'response truncated at 5 MB';
 
   @override
+  String get devtoolsHttpHeadersTruncated =>
+      'response headers truncated — only the first are shown';
+
+  @override
   String get devtoolsHttpResponse => 'Response';
 
   @override

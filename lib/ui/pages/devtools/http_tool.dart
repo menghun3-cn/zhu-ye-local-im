@@ -176,6 +176,8 @@ class _HttpToolState extends State<HttpTool> {
                   const SizedBox(height: 8),
                   for (final header in result.headers)
                     FactLine(header.name, header.values.join(', ')),
+                  if (result.headersTruncated)
+                    HintText(l10n.devtoolsHttpHeadersTruncated),
                 ],
               ),
             ),

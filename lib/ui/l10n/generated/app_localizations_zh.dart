@@ -1522,6 +1522,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsHttpTruncated => '响应超过 5 MB，已截断';
 
   @override
+  String get devtoolsHttpHeadersTruncated => '响应头过多，仅显示前面部分';
+
+  @override
   String get devtoolsHttpResponse => '响应';
 
   @override

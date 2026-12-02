@@ -473,6 +473,7 @@
   "devtoolsHttpSend": "发送",
   "devtoolsHttpSending": "发送中…",
   "devtoolsHttpTruncated": "响应超过 5 MB，已截断",
+  "devtoolsHttpHeadersTruncated": "响应头过多，仅显示前面部分",
   "devtoolsHttpResponse": "响应",
 
   "settingsBubbles": "消息气泡",

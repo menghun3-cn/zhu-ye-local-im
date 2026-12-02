@@ -33,7 +33,13 @@ are the formatting being replaced.
 JAN–DEC / SUN–SAT names — with cron's own day rule kept intact: when both
 day-of-month and day-of-week are restricted a day matches when *either*
 does, so the two fields stay separate all the way to the matcher instead of
-being merged. `nextRuns` jumps field-by-field rather than minute-by-minute,
+being merged. "Restricted" is semantic, not textual: a field whose parsed
+set covers its whole domain — `*`, but also `*/1`, `1-31`, `0-7` — counts
+as unrestricted, because `0 0 */1 * MON` matching every day under the
+either-match rule would fire daily instead of on Mondays only. Checking
+the string for `*` was the same class of mistake as the hand-rolled XML
+lexer that guessed at syntax: approximate the grammar, get the semantics
+wrong. `nextRuns` jumps field-by-field rather than minute-by-minute,
 so `0 0 29 2 *` answers in milliseconds. A schedule that can never fire —
 `0 0 31 2 *`, February 31st — is bounded two ways: a search horizon and a
 raw iteration guard; past either it returns what it found, which for an
@@ -47,7 +53,10 @@ and a fixed window silently returned only three.
 which is why `maxLinesPerSide` (1500) refuses larger inputs with a
 `DiffTooLargeException` instead of hanging — the table is capped at about
 4.5 MB of `Uint16`. Lines split on `\n` with `\r` stripped, so CRLF files
-diff the same as LF ones.
+diff the same as LF ones. The line *count* cap does not bound line
+*length*: a single-line megabyte file would hand one `Text` widget a
+million characters, so each rendered row clips at 500 characters with an
+ellipsis — the copy button still carries every line in full.
 
 **HTTP** is one explicit, user-initiated request through `dart:io`'s
 `HttpClient` — the same client family the app's link-transfer code already
@@ -65,10 +74,16 @@ caller declared in Content-Type: UTF-8 when they did not pick one (which is
 what the auto-added `text/plain; charset=utf-8` claims), ISO-8859-1 when
 they did, and a `FormatException` for a charset `dart:convert` cannot
 encode, because UTF-8 bytes under `charset=gbk` would be a request that
-lies about its own encoding. Response bodies decode as UTF-8
-with malformed sequences replaced, so a binary response shows as mojibake
-rather than failing the request, and the kept body is capped at 5 MB so a
-request for a large file cannot grow memory without bound. On screen the
+lies about its own encoding. Response bodies decode under the charset the
+response's own Content-Type declares — UTF-8 by default, ISO-8859-1 when
+asked, anything `dart:convert` cannot decode falling back to UTF-8 with
+malformed sequences replaced, so a binary or foreign-charset body shows as
+mojibake rather than failing the request. The kept body is capped at
+5 MB and reading *stops* there — draining the remainder of a 24 MB
+response just to discard it cost seconds — and the response header list
+is capped at 100 entries × 20 values each with `headersTruncated` saying
+so, because a broken server can otherwise hand the UI thousands of
+`FactLine`s. On screen the
 body goes through `DevToolOutput` like every other tool result: the same
 4,000-character render budget (`devToolDisplayText`), the same copy button
 that still carries the whole received text — a bare `SelectableText` used to

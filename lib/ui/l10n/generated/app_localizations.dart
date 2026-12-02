@@ -2803,6 +2803,12 @@ abstract class AppLocalizations {
   /// **'response truncated at 5 MB'**
   String get devtoolsHttpTruncated;
 
+  /// No description provided for @devtoolsHttpHeadersTruncated.
+  ///
+  /// In en, this message translates to:
+  /// **'response headers truncated — only the first are shown'**
+  String get devtoolsHttpHeadersTruncated;
+
   /// No description provided for @devtoolsHttpResponse.
   ///
   /// In en, this message translates to:

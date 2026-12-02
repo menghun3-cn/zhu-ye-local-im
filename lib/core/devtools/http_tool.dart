@@ -17,6 +17,13 @@ import 'dart:typed_data';
 /// body is cut and [HttpToolResult.bodyTruncated] says so.
 const int maxBodyBytes = 5 * 1024 * 1024;
 
+/// The most response headers the tester keeps, and the most values kept
+/// per header. A broken or hostile server can answer with thousands of
+/// header lines; the tester reports the head and says it was cut rather
+/// than letting the header list become its own denial of service.
+const int maxResponseHeaders = 100;
+const int maxHeaderValues = 20;
+
 /// What [httpRequest] returns: everything needed to judge a response.
 class HttpToolResult {
   /// Creates a result.
@@ -28,6 +35,7 @@ class HttpToolResult {
     required this.elapsed,
     required this.url,
     required this.bodyTruncated,
+    required this.headersTruncated,
   });
 
   /// The HTTP status code, e.g. 200.
@@ -39,8 +47,10 @@ class HttpToolResult {
   /// Response headers in wire order, name → values.
   final List<({String name, List<String> values})> headers;
 
-  /// The response body decoded as UTF-8 with malformed sequences replaced —
-  /// a tester shows what arrived, and a binary body shows as mojibake
+  /// The response body decoded with the charset its Content-Type declares
+  /// — UTF-8 by default, ISO-8859-1 when asked, anything else falls back
+  /// to UTF-8 with malformed sequences replaced. A tester shows what
+  /// arrived, and a binary or foreign-charset body shows as mojibake
   /// rather than failing the whole request.
   final String body;
 
@@ -52,6 +62,10 @@ class HttpToolResult {
 
   /// Whether the body hit [maxBodyBytes] and was cut short.
   final bool bodyTruncated;
+
+  /// Whether the header list hit [maxResponseHeaders] (or a single header
+  /// hit [maxHeaderValues]) and was cut short.
+  final bool headersTruncated;
 }
 
 /// Sends one HTTP request and returns the response.
@@ -144,23 +158,28 @@ Future<HttpToolResult> _send(
       final room = maxBodyBytes - received;
       if (room <= 0) {
         truncated = true;
-        continue;
+        // Stop reading: draining the rest of a multi-megabyte body just to
+        // discard it is what made a 24 MB response take seconds. The
+        // finally-block's force close ends the exchange.
+        break;
       }
       if (chunk.length > room) {
         builder.add(chunk.sublist(0, room));
         received += room;
         truncated = true;
-      } else {
-        builder.add(chunk);
-        received += chunk.length;
+        break;
       }
+      builder.add(chunk);
+      received += chunk.length;
     }
     stopwatch.stop();
+    final headerEntries = _headerEntries(response.headers);
     return HttpToolResult(
       statusCode: response.statusCode,
       reasonPhrase: response.reasonPhrase,
-      headers: [for (final entry in _headerEntries(response.headers)) entry],
-      body: utf8.decode(builder.takeBytes(), allowMalformed: true),
+      headers: headerEntries.entries,
+      headersTruncated: headerEntries.truncated,
+      body: _decodeBody(builder.takeBytes(), response.headers),
       elapsed: stopwatch.elapsed,
       url: response.redirects.isEmpty
           ? uri.toString()
@@ -205,11 +224,50 @@ List<int> _encodeBody(String body, String? contentType) {
   }
 }
 
+/// The response body as text, under the charset the response's own
+/// Content-Type declares.
+///
+/// UTF-8 is the default and ISO-8859-1 is honoured when asked — the same
+/// two encodings [_encodeBody] supports outbound. A charset `dart:convert`
+/// cannot decode (GBK, Shift_JIS, …) falls back to UTF-8 with malformed
+/// sequences replaced: the tester shows what arrived rather than failing
+/// the whole request over a label it cannot honour.
+String _decodeBody(List<int> bytes, HttpHeaders headers) {
+  String? charset;
+  try {
+    charset = headers.contentType?.charset;
+  } on Object {
+    charset = null;
+  }
+  switch (charset?.toLowerCase()) {
+    case 'iso-8859-1':
+    case 'latin1':
+      return latin1.decode(bytes);
+    default:
+      return utf8.decode(bytes, allowMalformed: true);
+  }
+}
+
 /// [HttpHeaders] is not [Iterable]; [HttpHeaders.forEach] is the walk.
-List<({String name, List<String> values})> _headerEntries(HttpHeaders headers) {
+///
+/// Capped at [maxResponseHeaders] entries and [maxHeaderValues] values per
+/// entry — past either the list is cut and `truncated` says so.
+({List<({String name, List<String> values})> entries, bool truncated})
+_headerEntries(HttpHeaders headers) {
   final entries = <({String name, List<String> values})>[];
+  var truncated = false;
+  var count = 0;
   headers.forEach((name, values) {
-    entries.add((name: name, values: List<String>.of(values)));
+    if (count >= maxResponseHeaders) {
+      truncated = true;
+      return;
+    }
+    count++;
+    final kept = values.length > maxHeaderValues
+        ? values.sublist(0, maxHeaderValues)
+        : values;
+    if (kept.length < values.length) truncated = true;
+    entries.add((name: name, values: List<String>.of(kept)));
   });
-  return entries;
+  return (entries: entries, truncated: truncated);
 }

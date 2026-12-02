@@ -659,6 +659,7 @@
   "devtoolsHttpSend": "Send",
   "devtoolsHttpSending": "Sending…",
   "devtoolsHttpTruncated": "response truncated at 5 MB",
+  "devtoolsHttpHeadersTruncated": "response headers truncated — only the first are shown",
   "devtoolsHttpResponse": "Response",
 
   "settingsBubbles": "Message bubbles",
