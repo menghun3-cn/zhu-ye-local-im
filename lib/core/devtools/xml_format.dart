@@ -12,6 +12,8 @@ library;
 
 import 'package:xml/xml.dart';
 
+import 'devtools.dart';
+
 /// Re-serializes [input] as indented XML.
 ///
 /// Throws [FormatException] when [input] is not well-formed XML; the
@@ -33,95 +35,51 @@ String xmlMinify(String input) {
 }
 
 XmlDocument _parse(String input) {
-  _checkDepth(input);
+  final XmlDocument document;
   try {
-    return XmlDocument.parse(input);
+    document = XmlDocument.parse(input);
   } on XmlException catch (e) {
     throw FormatException(e.message);
   }
+  // `toXmlString` — and this file's own pretty printer past its indent cap —
+  // recurse once per element level, so depth is gated on the *parsed tree*.
+  // Measuring the tree rather than scanning the source is what keeps the gate
+  // honest: a legal DOCTYPE's quoted `>` and entity values are markup the
+  // parser understands and a hand-rolled lexer does not, and the serializer
+  // is where the stack actually runs out. The walk is iterative on purpose —
+  // the tree can be deeper than the serializer's stack survives, which is the
+  // whole reason the check exists.
+  if (_elementDepth(document) > maxXmlDepth) {
+    throw DevtoolsTooComplexException('XML nested too deeply');
+  }
+  return document;
 }
 
-/// Deepest element nesting accepted, checked *before* parsing.
+/// Deepest element nesting accepted, measured on the parsed tree.
 ///
-/// `XmlDocument.parse` and `toXmlString` both recurse once per level, and a
-/// few thousand nested elements are enough input to overflow the UI
-/// isolate's stack — a crash, not a [FormatException]. The scan below walks
-/// the markup once, quote-aware inside tags and skipping comments, CDATA,
-/// processing instructions and doctypes, so `<` inside text or attributes
-/// cannot confuse it. Depth past the cap is refused up front; the pretty
-/// printer's own [maxFormatDepth] then only decides how deep the *indent*
-/// goes, never whether the document survives.
+/// Both serializers recurse once per level, and a few thousand nested
+/// elements are enough input to overflow the UI isolate's stack — a crash,
+/// not a [FormatException]. The pretty printer's own [maxFormatDepth] then
+/// only decides how deep the *indent* goes, never whether the document
+/// survives.
 const int maxXmlDepth = 500;
 
-void _checkDepth(String input) {
-  var depth = 0;
-  var i = 0;
-  while (i < input.length) {
-    final lt = input.indexOf('<', i);
-    if (lt == -1) return;
-    if (_startsWith(input, lt, '<!--')) {
-      i = _skipPast(input, '-->', lt + 4);
-    } else if (_startsWith(input, lt, '<![CDATA[')) {
-      i = _skipPast(input, ']]>', lt + 9);
-    } else if (_startsWith(input, lt, '<?')) {
-      i = _skipPast(input, '?>', lt + 2);
-    } else if (_startsWith(input, lt, '<!')) {
-      // DOCTYPE and entity declarations: the first '>' ends them for our
-      // purposes; an internal subset's own '<!' chunks simply scan past.
-      i = _skipPast(input, '>', lt + 2);
-    } else if (_startsWith(input, lt, '</')) {
-      depth--;
-      i = _skipPast(input, '>', lt + 2);
-    } else {
-      final end = _tagEnd(input, lt + 1);
-      if (end == -1) return; // malformed — the parser reports it properly
-      final selfClosing = _isSelfClosing(input, end);
-      if (!selfClosing) {
-        depth++;
-        if (depth > maxXmlDepth) {
-          throw const FormatException('XML nested too deeply');
-        }
-      }
-      i = end + 1;
+/// The maximum [XmlElement] nesting in [document], found with an explicit
+/// stack so measuring never recurses.
+int _elementDepth(XmlDocument document) {
+  var max = 0;
+  final stack = <(XmlElement, int)>[
+    for (final child in document.children)
+      if (child is XmlElement) (child, 1),
+  ];
+  while (stack.isNotEmpty) {
+    final (element, depth) = stack.removeLast();
+    if (depth > max) max = depth;
+    for (final child in element.children) {
+      if (child is XmlElement) stack.add((child, depth + 1));
     }
   }
-}
-
-bool _startsWith(String input, int at, String prefix) =>
-    input.startsWith(prefix, at);
-
-/// Index just past the next [marker] at or after [from], or the end.
-int _skipPast(String input, String marker, int from) {
-  final end = input.indexOf(marker, from);
-  return end == -1 ? input.length : end + marker.length;
-}
-
-/// Index of the `>` closing the tag that starts before [from], honouring
-/// quoted attribute values which may themselves contain `>` or `<`-free
-/// text. Returns -1 when the tag never closes.
-int _tagEnd(String input, int from) {
-  var quote = 0;
-  for (var i = from; i < input.length; i++) {
-    final c = input.codeUnitAt(i);
-    if (quote != 0) {
-      if (c == quote) quote = 0;
-    } else if (c == 0x22 || c == 0x27) {
-      quote = c;
-    } else if (c == 0x3E) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-/// Whether the tag ending at [end] (the `>` position) is self-closing —
-/// the last non-space character before `>` is `/`.
-bool _isSelfClosing(String input, int end) {
-  var i = end - 1;
-  while (i >= 0 && (input[i] == ' ' || input[i] == '\t' || input[i] == '\n')) {
-    i--;
-  }
-  return i >= 0 && input[i] == '/';
+  return max;
 }
 
 /// Writes [children] one block per line at [depth].

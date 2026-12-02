@@ -87,17 +87,6 @@ class _HttpToolState extends State<HttpTool> {
     }
   }
 
-  /// The truncation notes appended under the displayed body head: the 5 MB
-  /// wire cap and/or the on-screen display cap, whichever applied.
-  String _bodyNote(HttpToolResult result, AppLocalizations l10n) {
-    final notes = [
-      if (result.bodyTruncated) l10n.devtoolsHttpTruncated,
-      if (result.body.length > DevToolOutput.maxDisplayChars)
-        l10n.devtoolsBodyTruncated,
-    ];
-    return notes.isEmpty ? '' : '\n… ${notes.join(' · ')}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -187,21 +176,27 @@ class _HttpToolState extends State<HttpTool> {
                   const SizedBox(height: 8),
                   for (final header in result.headers)
                     FactLine(header.name, header.values.join(', ')),
-                  if (result.headers.isNotEmpty) const SizedBox(height: 8),
-                  SelectableText(
-                    // The body gets the same render budget every other tool
-                    // output gets — a 5 MB response is ~5M characters, far
-                    // past what a text renderer can lay out.
-                    devToolDisplayText(result.body) + _bodyNote(result, l10n),
-                    style: TextStyle(
-                      fontSize: WeChat.fontSizeMeta,
-                      fontFamily: 'monospace',
-                      color: colors.bubbleText,
-                    ),
-                  ),
                 ],
               ),
             ),
+          ),
+          // The wire cap is a fact about what arrived, not about what is
+          // shown — it stays visible even when the display cap hides the
+          // rest, because "the body itself was cut at 5 MB" is not something
+          // the copy button can recover.
+          if (result.bodyTruncated)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: HintText(l10n.devtoolsHttpTruncated),
+            ),
+          // The body goes through DevToolOutput like every other tool's
+          // result: the render budget keeps a 5 MB response from freezing
+          // the page, and the copy button is the way to take the whole text
+          // — a bare SelectableText offered neither.
+          DevToolOutput(
+            label: l10n.devtoolsHttpResponse,
+            text: result.body,
+            emptyHint: l10n.devtoolsOutputEmpty,
           ),
         ],
       ],

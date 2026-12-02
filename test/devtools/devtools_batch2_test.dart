@@ -47,6 +47,26 @@ void main() {
           '<b attr="1 > 0"><a/></b></r>';
       expect(() => xmlFormat(tricky), returnsNormally);
     });
+
+    test('a legal DOCTYPE does not confuse the depth gate', () {
+      // The old hand-rolled lexer cut a `<!` declaration at its first `>`,
+      // ignoring quotes and the internal subset — an entity value holding
+      // `</a>` drove the count negative and a 33 KB legal document reached
+      // the recursive serializer. The gate now measures the parsed tree.
+      final dtd =
+          '<!DOCTYPE r [<!ENTITY x "</a><a>">]>'
+          '<r>&x;<a>text</a></r>';
+      expect(() => xmlFormat(dtd), returnsNormally);
+      expect(() => xmlMinify(dtd), returnsNormally);
+    });
+
+    test('deep nesting is a too-complex error, not "not XML"', () {
+      final deep = '${'<a>' * (maxXmlDepth + 1)}x${'</a>' * (maxXmlDepth + 1)}';
+      expect(
+        () => xmlFormat(deep),
+        throwsA(isA<DevtoolsTooComplexException>()),
+      );
+    });
   });
 
   group('xmlMinify', () {
@@ -97,6 +117,15 @@ void main() {
       final schedule = CronSchedule.parse('0 0 29 2 *');
       final runs = schedule.nextRuns(DateTime.utc(2026, 3, 1));
       expect(runs.first, DateTime.utc(2028, 2, 29));
+    });
+
+    test('the horizon grows with the requested count', () {
+      // Five leap days span eighteen years — a fixed ten-year window used
+      // to return only three of the five asked for.
+      final schedule = CronSchedule.parse('0 0 29 2 *');
+      final runs = schedule.nextRuns(DateTime.utc(2026, 3, 1), count: 5);
+      expect(runs.length, 5);
+      expect(runs.last, DateTime.utc(2044, 2, 29));
     });
 
     test('a schedule that can never fire returns empty, quickly', () {
@@ -176,6 +205,44 @@ void main() {
         await subscription.cancel();
         await server.close(force: true);
       }
+    });
+
+    test('honours a declared latin-1 charset instead of lying UTF-8', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final received = <int>[];
+      final subscription = server.listen((request) async {
+        await for (final chunk in request) {
+          received.addAll(chunk);
+        }
+        request.response
+          ..statusCode = 200
+          ..close();
+      });
+      try {
+        await httpRequest(
+          method: 'POST',
+          url: 'http://127.0.0.1:${server.port}/',
+          headers: const {'Content-Type': 'text/plain; charset=iso-8859-1'},
+          body: 'héllo',
+        );
+        // latin1: é is one byte 0xE9; UTF-8 would have sent two.
+        expect(received, [0x68, 0xE9, 0x6C, 0x6C, 0x6F]);
+      } finally {
+        await subscription.cancel();
+        await server.close(force: true);
+      }
+    });
+
+    test('refuses a charset it cannot encode rather than mislabel bytes', () {
+      expectLater(
+        httpRequest(
+          method: 'POST',
+          url: 'http://127.0.0.1:1/',
+          headers: const {'Content-Type': 'text/plain; charset=gbk'},
+          body: 'x',
+        ),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 }

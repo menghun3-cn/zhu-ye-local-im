@@ -35,10 +35,13 @@ day-of-month and day-of-week are restricted a day matches when *either*
 does, so the two fields stay separate all the way to the matcher instead of
 being merged. `nextRuns` jumps field-by-field rather than minute-by-minute,
 so `0 0 29 2 *` answers in milliseconds. A schedule that can never fire —
-`0 0 31 2 *`, February 31st — is bounded two ways: a ten-year search horizon
-(must exceed the eight-year leap-year gap, the longest legitimate wait) and
-a raw iteration guard; past either it returns what it found, which for an
-impossible schedule is an empty list the UI reports as "no runs".
+`0 0 31 2 *`, February 31st — is bounded two ways: a search horizon and a
+raw iteration guard; past either it returns what it found, which for an
+impossible schedule is an empty list the UI reports as "no runs". The
+horizon is `max(10, count × 8)` years, not a fixed ten: the longest
+legitimate gap between two runs is eight years (the 2096→2104 leap-year
+skip), so five requested runs of a leap-day schedule span eighteen years
+and a fixed window silently returned only three.
 
 **Diff** is the classic dynamic-programming LCS over lines. It is quadratic,
 which is why `maxLinesPerSide` (1500) refuses larger inputs with a
@@ -55,32 +58,46 @@ its owner runs deliberately, and an HTTP tester that could only reach
 RFC-1918 addresses would fail at the exact job it exists for (hitting a
 public API while developing). The tool sends only what the form shows:
 method, URL, headers, body, one button. URLs are restricted to http(s);
-anything else is rejected before a socket opens. The request body is written
-as UTF-8 bytes — `HttpClientRequest.write` would encode with the request's
-Latin-1 default and silently mangle non-ASCII — with a `text/plain;
-charset=utf-8` content type added only when the caller did not supply one.
-Response bodies decode as UTF-8
+anything else is rejected before a socket opens. The request body is encoded
+before connecting — `HttpClientRequest.write` would encode with the request's
+Latin-1 default and silently mangle non-ASCII — honouring the charset the
+caller declared in Content-Type: UTF-8 when they did not pick one (which is
+what the auto-added `text/plain; charset=utf-8` claims), ISO-8859-1 when
+they did, and a `FormatException` for a charset `dart:convert` cannot
+encode, because UTF-8 bytes under `charset=gbk` would be a request that
+lies about its own encoding. Response bodies decode as UTF-8
 with malformed sequences replaced, so a binary response shows as mojibake
 rather than failing the request, and the kept body is capped at 5 MB so a
 request for a large file cannot grow memory without bound. On screen the
-body gets the same 4,000-character render budget every other tool output
-gets (`devToolDisplayText`), because `SelectableText` layout is quadratic
-in line length and a 5 MB body would freeze the page for minutes.
+body goes through `DevToolOutput` like every other tool result: the same
+4,000-character render budget (`devToolDisplayText`), the same copy button
+that still carries the whole received text — a bare `SelectableText` used to
+leave the truncated remainder unreachable — and the 5 MB wire cap reported
+separately, since no copy can recover bytes that never arrived.
 
-The XML depth guard sits at *parse* time, not print time: `XmlDocument.parse`
-and `toXmlString` both recurse per level, so a pre-parse scan
-(`maxXmlDepth` = 500) refuses pathological nesting with a `FormatException`
-before the parser's own stack can overflow. The pretty printer's
-`maxFormatDepth` = 200 then only decides how deep the *indent* goes —
-deeper subtrees serialize compactly rather than recursing further.
+The XML depth guard measures the *parsed tree*, not the source text.
+`XmlDocument.parse` is iterative and survives depths that would kill any
+recursive walk, while `toXmlString` — the serializer both tools end in —
+recurses once per level and is where the stack actually runs out. A
+hand-rolled lexer was the wrong layer twice over: it could be fooled by
+legal markup (a DOCTYPE's quoted `>` and entity values drove the count
+negative, and 33 KB of valid XML reached the serializer), and it rejected
+documents the parser accepts. The gate is now `_elementDepth`: an explicit
+stack over the parsed `XmlElement`s, capped at `maxXmlDepth` = 500, throwing
+`DevtoolsTooComplexException` so the UI says "valid XML, nested too
+deeply" rather than "not XML". The pretty printer's `maxFormatDepth` = 200
+then only decides how deep the *indent* goes — deeper subtrees serialize
+compactly rather than recursing further.
 
-The tool grid is a `Wrap` of fixed-width cards, not a `GridView` with an
-aspect ratio: cell height derived from width is a guess that overflows on
-narrow windows and large text scales, while `Wrap` lets each card be as
-tall as its content needs. And because the toolbox navigates in-page rather
-than through routes, a `PopScope` turns the system back button into "one
-level up" — tool to list, list to the My page's cards — instead of leaving
-the app and losing every typed input.
+The tool grid is a `GridView` with `mainAxisExtent`, not an aspect ratio
+and not a `Wrap` of fixed-width cards: `childAspectRatio` derived height
+from width and overflowed every narrow column, while fixed-width `Wrap`
+cards collapsed to a single column with half the row left empty below
+376 px. `SliverGridDelegateWithMaxCrossAxisExtent` keeps the column count
+adaptive and `mainAxisExtent` — scaled by the text scale — keeps the cell
+honest at any font size. The system back button is covered by the My
+page's `PopScope` described in the batch-one note: this batch's tools
+inherit it rather than adding a second scope inside the `IndexedStack`.
 
 ## Alternatives considered
 

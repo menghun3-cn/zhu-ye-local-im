@@ -641,6 +641,7 @@
   "devtoolsQrSaved": "QR code saved",
   "devtoolsQrSaveFailed": "Could not save the QR code",
   "devtoolsErrorNotXml": "Not valid XML",
+  "devtoolsErrorXmlTooComplex": "Valid XML, but nested too deeply for this tool",
   "devtoolsErrorBadCron": "Not a valid cron expression",
   "devtoolsErrorDiffTooLarge": "Too much text to diff — each side is limited to 1500 lines",
   "devtoolsErrorHttpFailed": "Request failed: {detail}",
@@ -658,7 +659,7 @@
   "devtoolsHttpSend": "Send",
   "devtoolsHttpSending": "Sending…",
   "devtoolsHttpTruncated": "response truncated at 5 MB",
-  "devtoolsBodyTruncated": "body truncated for display",
+  "devtoolsHttpResponse": "Response",
 
   "settingsBubbles": "Message bubbles",
   "bubbleSkinMine": "Bubbles I send",

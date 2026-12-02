@@ -2713,6 +2713,12 @@ abstract class AppLocalizations {
   /// **'Not valid XML'**
   String get devtoolsErrorNotXml;
 
+  /// No description provided for @devtoolsErrorXmlTooComplex.
+  ///
+  /// In en, this message translates to:
+  /// **'Valid XML, but nested too deeply for this tool'**
+  String get devtoolsErrorXmlTooComplex;
+
   /// No description provided for @devtoolsErrorBadCron.
   ///
   /// In en, this message translates to:
@@ -2797,11 +2803,11 @@ abstract class AppLocalizations {
   /// **'response truncated at 5 MB'**
   String get devtoolsHttpTruncated;
 
-  /// No description provided for @devtoolsBodyTruncated.
+  /// No description provided for @devtoolsHttpResponse.
   ///
   /// In en, this message translates to:
-  /// **'body truncated for display'**
-  String get devtoolsBodyTruncated;
+  /// **'Response'**
+  String get devtoolsHttpResponse;
 
   /// No description provided for @settingsBubbles.
   ///

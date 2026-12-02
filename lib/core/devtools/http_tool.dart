@@ -97,26 +97,38 @@ Future<HttpToolResult> _send(
     ..idleTimeout = timeout;
   final stopwatch = Stopwatch()..start();
   try {
+    // `request.write` encodes with the request's `encoding`, which defaults
+    // to Latin-1 — non-ASCII bodies would silently degrade. The bytes are
+    // encoded before connecting, honouring the charset the caller declared
+    // in Content-Type: UTF-8 when they did not pick one, because that is
+    // what the header this code adds claims. A charset we cannot encode —
+    // GBK, Shift_JIS — is refused before any packet leaves, rather than
+    // silently sent as UTF-8 bytes under a lying header or surfaced as a
+    // socket error from a request that was never going to be honest.
+    String? contentType;
+    List<int>? bodyBytes;
+    if (body != null) {
+      for (final entry in headers.entries) {
+        if (entry.key.toLowerCase() == 'content-type') {
+          contentType = entry.value;
+          break;
+        }
+      }
+      bodyBytes = _encodeBody(body, contentType);
+    }
     final request = await client
         .openUrl(method, uri)
         .timeout(timeout, onTimeout: () => throw TimeoutException('connect'));
     headers.forEach(request.headers.set);
-    if (body != null) {
-      // `request.write` encodes with the request's `encoding`, which defaults
-      // to Latin-1 — non-ASCII bodies would silently degrade. Write UTF-8
-      // bytes instead, and declare the charset when the caller did not pick
-      // a Content-Type of their own.
-      final hasContentType = headers.keys.any(
-        (name) => name.toLowerCase() == 'content-type',
-      );
-      if (!hasContentType) {
+    if (bodyBytes != null) {
+      if (contentType == null) {
         request.headers.contentType = ContentType(
           'text',
           'plain',
           charset: 'utf-8',
         );
       }
-      request.add(utf8.encode(body));
+      request.add(bodyBytes);
     }
     final response = await request.close().timeout(
       timeout,
@@ -157,6 +169,39 @@ Future<HttpToolResult> _send(
     );
   } finally {
     client.close(force: true);
+  }
+}
+
+/// The bytes [body] goes out as, under the charset [contentType] declares.
+///
+/// Only the two encodings `dart:convert` ships are honoured: UTF-8 (the
+/// default, and what the auto-added header claims) and ISO-8859-1/Latin-1,
+/// which a caller can legitimately ask for. Anything else throws
+/// [FormatException] — sending UTF-8 bytes under `charset=gbk` would be a
+/// request that lies about its own encoding.
+List<int> _encodeBody(String body, String? contentType) {
+  String? charset;
+  if (contentType != null) {
+    try {
+      charset = ContentType.parse(contentType).charset;
+    } on Object {
+      charset = null; // an unparseable header carries no usable charset
+    }
+  }
+  switch (charset?.toLowerCase()) {
+    case null:
+    case 'utf-8':
+    case 'utf8':
+      return utf8.encode(body);
+    case 'iso-8859-1':
+    case 'latin1':
+      try {
+        return latin1.encode(body);
+      } on Object catch (e) {
+        throw FormatException('Body is not encodable as $charset', e);
+      }
+    default:
+      throw FormatException('Unsupported charset: $charset');
   }
 }
 

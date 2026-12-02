@@ -1549,6 +1549,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsErrorNotXml => 'Not valid XML';
 
   @override
+  String get devtoolsErrorXmlTooComplex =>
+      'Valid XML, but nested too deeply for this tool';
+
+  @override
   String get devtoolsErrorBadCron => 'Not a valid cron expression';
 
   @override
@@ -1594,7 +1598,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsHttpTruncated => 'response truncated at 5 MB';
 
   @override
-  String get devtoolsBodyTruncated => 'body truncated for display';
+  String get devtoolsHttpResponse => 'Response';
 
   @override
   String get settingsBubbles => 'Message bubbles';

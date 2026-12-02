@@ -81,15 +81,18 @@ class CronSchedule {
   /// The search jumps field-by-field rather than minute-by-minute, so even
   /// `0 0 29 2 *` — which only fires on leap years — answers in
   /// milliseconds. Two bounds keep a schedule that can never fire from
-  /// hanging the tool: [guard] caps raw iterations, and [searchHorizonYears]
-  /// caps how far ahead is worth looking. The horizon must exceed the
-  /// longest legitimate gap — eight years, the 2096→2104 leap-year skip —
-  /// so ten years is the smallest round number that cannot clip a real
-  /// schedule; `0 0 31 2 *` (February 31st) finds nothing and returns empty.
+  /// hanging the tool: [guard] caps raw iterations, and the horizon caps
+  /// how far ahead is worth looking. The horizon is derived from [count]:
+  /// the longest legitimate gap between two runs is eight years (the
+  /// 2096→2104 leap-year skip), so `count` runs can be `count × 8` years
+  /// out — a fixed ten-year window silently truncated a five-run request
+  /// for a leap-day schedule. [searchHorizonYears] is the floor, not the
+  /// whole story; `0 0 31 2 *` (February 31st) still finds nothing.
   List<DateTime> nextRuns(DateTime after, {int count = 5}) {
     final runs = <DateTime>[];
     var candidate = _floorToMinute(after).add(const Duration(minutes: 1));
-    final maxYear = after.year + searchHorizonYears;
+    final horizonYears = math.max(searchHorizonYears, count * 8);
+    final maxYear = after.year + horizonYears;
     var guard = 0;
     while (runs.length < count && guard++ < 200000) {
       if (candidate.year > maxYear) break;
@@ -104,8 +107,8 @@ class CronSchedule {
     return runs;
   }
 
-  /// How many years ahead [nextRuns] searches before giving up. See the
-  /// method's doc for why ten.
+  /// The smallest horizon [nextRuns] searches, in years — the floor under
+  /// the `count`-derived window described on the method. See its doc.
   static const int searchHorizonYears = 10;
 
   /// Whether [candidate] satisfies every field.

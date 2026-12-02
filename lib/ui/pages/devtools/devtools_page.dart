@@ -176,28 +176,30 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
 
   Widget _buildList(AppLocalizations l10n) {
     final tools = _tools(l10n);
-    // A Wrap of fixed-width cards, not a GridView: the card's height is then
-    // whatever its content needs at any text scale, where an aspect-ratio
-    // cell height is a guess that overflows on narrow windows.
-    return ListView(
+    // A GridView with a fixed cell height, not a Wrap of fixed-width cards
+    // and not an aspect ratio: the column count still adapts to the width,
+    // the cell height is whatever the card needs at this text scale, and
+    // neither a narrow window nor a 200% font can push content outside its
+    // cell. `childAspectRatio` was the bug — it derived height from width,
+    // so every narrow column overflowed.
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    return GridView.builder(
       padding: WeChat.pagePadding,
-      children: [
-        Wrap(
-          spacing: WeChat.sectionGap,
-          runSpacing: WeChat.sectionGap,
-          children: [
-            for (var i = 0; i < tools.length; i++)
-              SizedBox(
-                width: 160,
-                child: _ToolCard(
-                  icon: tools[i].icon,
-                  title: tools[i].title,
-                  onTap: () => _setOpen(i),
-                ),
-              ),
-          ],
-        ),
-      ],
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 170,
+        mainAxisSpacing: WeChat.sectionGap,
+        crossAxisSpacing: WeChat.sectionGap,
+        // ~84px of card at 1x text (padding, icon, gap, one title line);
+        // the text-sized share grows with the scale so a large-font user
+        // does not get a title clipped by the cell.
+        mainAxisExtent: 78 + 20 * textScale,
+      ),
+      itemCount: tools.length,
+      itemBuilder: (context, i) => _ToolCard(
+        icon: tools[i].icon,
+        title: tools[i].title,
+        onTap: () => _setOpen(i),
+      ),
     );
   }
 }

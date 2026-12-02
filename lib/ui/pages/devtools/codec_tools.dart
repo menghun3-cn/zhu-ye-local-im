@@ -328,6 +328,13 @@ class _XmlToolState extends State<XmlTool> {
         _output = _minify ? xmlMinify(input) : xmlFormat(input);
         _error = null;
       });
+    } on DevtoolsTooComplexException {
+      // Valid XML the tool declines to serialize — nesting past the depth
+      // cap. "Not XML" would be a lie about input that parses fine.
+      setState(() {
+        _output = '';
+        _error = AppLocalizations.of(context).devtoolsErrorXmlTooComplex;
+      });
     } on FormatException {
       setState(() {
         _output = '';

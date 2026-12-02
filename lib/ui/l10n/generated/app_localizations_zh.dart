@@ -1475,6 +1475,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsErrorNotXml => '不是合法的 XML';
 
   @override
+  String get devtoolsErrorXmlTooComplex => 'XML 格式有效，但嵌套层级超出本工具可处理的范围';
+
+  @override
   String get devtoolsErrorBadCron => '不是合法的 Cron 表达式';
 
   @override
@@ -1519,7 +1522,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsHttpTruncated => '响应超过 5 MB，已截断';
 
   @override
-  String get devtoolsBodyTruncated => '响应体过长仅显示开头部分';
+  String get devtoolsHttpResponse => '响应';
 
   @override
   String get settingsBubbles => '消息气泡';
