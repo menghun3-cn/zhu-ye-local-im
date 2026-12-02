@@ -389,6 +389,18 @@ class _DiffToolState extends State<DiffTool> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      icon: const Icon(Icons.copy_outlined, size: 18),
+                      tooltip: l10n.copySelection,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => copyDevToolText(
+                        context,
+                        diff.map(_diffPlainText).join('\n'),
+                      ),
+                    ),
+                  ),
                   for (final line in diff) _DiffRow(line: line, colors: colors),
                 ],
               ),
@@ -400,6 +412,24 @@ class _DiffToolState extends State<DiffTool> {
   }
 }
 
+/// One diff line as plain text — the same prefix the coloured row shows,
+/// minus the colour, for the copy button.
+String _diffPlainText(DiffLine line) {
+  final prefix = switch (line.kind) {
+    DiffKind.same => ' ',
+    DiffKind.removed => '-',
+    DiffKind.added => '+',
+  };
+  return '$prefix ${line.text.isEmpty ? ' ' : line.text}';
+}
+
+/// The diff accents are colour roles, not text colours: `brandStrong` on
+/// `brandSoft` clears WCAG AA by well under 0.2. Nudge each 20% toward
+/// `bubbleText` — near-black on light, near-white on dark — which raises
+/// the ratio in both themes while keeping the hue family.
+Color _diffInk(WeChatColors colors, Color accent) =>
+    Color.lerp(accent, colors.bubbleText, 0.2)!;
+
 class _DiffRow extends StatelessWidget {
   const _DiffRow({required this.line, required this.colors});
 
@@ -410,8 +440,16 @@ class _DiffRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final (prefix, color, background) = switch (line.kind) {
       DiffKind.same => (' ', colors.secondaryText, Colors.transparent),
-      DiffKind.removed => ('-', colors.danger, colors.errorContainer),
-      DiffKind.added => ('+', colors.brandStrong, colors.brandSoft),
+      DiffKind.removed => (
+        '-',
+        _diffInk(colors, colors.danger),
+        colors.errorContainer,
+      ),
+      DiffKind.added => (
+        '+',
+        _diffInk(colors, colors.brandStrong),
+        colors.brandSoft,
+      ),
     };
     return Container(
       width: double.infinity,

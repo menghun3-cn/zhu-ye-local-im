@@ -532,7 +532,26 @@ class _CronToolState extends State<CronTool> {
               child: Padding(
                 padding: const EdgeInsets.all(WeChat.cardPadding),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: IconButton(
+                        icon: const Icon(Icons.copy_outlined, size: 18),
+                        tooltip: l10n.copySelection,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => copyDevToolText(
+                          context,
+                          runs
+                              .map(
+                                (run) =>
+                                    '${l10n.devtoolsCronNextRun}: '
+                                    '${run.toLocal()}',
+                              )
+                              .join('\n'),
+                        ),
+                      ),
+                    ),
                     for (final run in runs)
                       FactLine(
                         l10n.devtoolsCronNextRun,

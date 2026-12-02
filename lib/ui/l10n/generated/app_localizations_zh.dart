@@ -1457,6 +1457,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsErrorPasswordOptions => '当前选项无法生成密码';
 
   @override
+  String get devtoolsErrorTimestamp => '无法识别的时间戳';
+
+  @override
+  String get devtoolsErrorColor => '无法识别的颜色';
+
+  @override
+  String get back => '返回';
+
+  @override
+  String get devtoolsQrSaved => '二维码已保存';
+
+  @override
+  String get devtoolsQrSaveFailed => '无法保存二维码';
+
+  @override
   String get devtoolsErrorNotXml => '不是合法的 XML';
 
   @override
@@ -1483,6 +1498,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsCronNextRun => '下次运行';
 
   @override
+  String get devtoolsCronNoRuns => '未来 10 年内没有运行时间';
+
+  @override
   String get devtoolsHttpUrl => 'URL';
 
   @override
@@ -1501,13 +1519,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsHttpTruncated => '响应超过 5 MB，已截断';
 
   @override
-  String get back => '返回';
-
-  @override
-  String get devtoolsQrSaved => '二维码已保存';
-
-  @override
-  String get devtoolsQrSaveFailed => '无法保存二维码';
+  String get devtoolsBodyTruncated => '响应体过长仅显示开头部分';
 
   @override
   String get settingsBubbles => '消息气泡';

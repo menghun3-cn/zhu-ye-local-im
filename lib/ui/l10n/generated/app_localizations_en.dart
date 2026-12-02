@@ -1531,6 +1531,21 @@ class AppLocalizationsEn extends AppLocalizations {
       'These options cannot produce a password';
 
   @override
+  String get devtoolsErrorTimestamp => 'Not a recognizable timestamp';
+
+  @override
+  String get devtoolsErrorColor => 'Not a recognizable colour';
+
+  @override
+  String get back => 'Back';
+
+  @override
+  String get devtoolsQrSaved => 'QR code saved';
+
+  @override
+  String get devtoolsQrSaveFailed => 'Could not save the QR code';
+
+  @override
   String get devtoolsErrorNotXml => 'Not valid XML';
 
   @override
@@ -1558,6 +1573,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsCronNextRun => 'Next run';
 
   @override
+  String get devtoolsCronNoRuns => 'No runs in the next 10 years';
+
+  @override
   String get devtoolsHttpUrl => 'URL';
 
   @override
@@ -1576,13 +1594,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsHttpTruncated => 'response truncated at 5 MB';
 
   @override
-  String get back => 'Back';
-
-  @override
-  String get devtoolsQrSaved => 'QR code saved';
-
-  @override
-  String get devtoolsQrSaveFailed => 'Could not save the QR code';
+  String get devtoolsBodyTruncated => 'body truncated for display';
 
   @override
   String get settingsBubbles => 'Message bubbles';

@@ -279,7 +279,10 @@ class _ToolCard extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 30, color: colors.brandStrong),
+              // `brand`, not `brandStrong`: the strong variant means
+              // "clickable brand action", and a static launcher icon is
+              // decoration — `brand` is the identity/mark colour.
+              Icon(icon, size: 30, color: colors.brand),
               const SizedBox(height: 8),
               Text(
                 title,

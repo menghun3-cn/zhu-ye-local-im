@@ -2677,6 +2677,36 @@ abstract class AppLocalizations {
   /// **'These options cannot produce a password'**
   String get devtoolsErrorPasswordOptions;
 
+  /// No description provided for @devtoolsErrorTimestamp.
+  ///
+  /// In en, this message translates to:
+  /// **'Not a recognizable timestamp'**
+  String get devtoolsErrorTimestamp;
+
+  /// No description provided for @devtoolsErrorColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Not a recognizable colour'**
+  String get devtoolsErrorColor;
+
+  /// No description provided for @back.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get back;
+
+  /// No description provided for @devtoolsQrSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'QR code saved'**
+  String get devtoolsQrSaved;
+
+  /// No description provided for @devtoolsQrSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the QR code'**
+  String get devtoolsQrSaveFailed;
+
   /// No description provided for @devtoolsErrorNotXml.
   ///
   /// In en, this message translates to:
@@ -2725,6 +2755,12 @@ abstract class AppLocalizations {
   /// **'Next run'**
   String get devtoolsCronNextRun;
 
+  /// No description provided for @devtoolsCronNoRuns.
+  ///
+  /// In en, this message translates to:
+  /// **'No runs in the next 10 years'**
+  String get devtoolsCronNoRuns;
+
   /// No description provided for @devtoolsHttpUrl.
   ///
   /// In en, this message translates to:
@@ -2761,23 +2797,11 @@ abstract class AppLocalizations {
   /// **'response truncated at 5 MB'**
   String get devtoolsHttpTruncated;
 
-  /// No description provided for @back.
+  /// No description provided for @devtoolsBodyTruncated.
   ///
   /// In en, this message translates to:
-  /// **'Back'**
-  String get back;
-
-  /// No description provided for @devtoolsQrSaved.
-  ///
-  /// In en, this message translates to:
-  /// **'QR code saved'**
-  String get devtoolsQrSaved;
-
-  /// No description provided for @devtoolsQrSaveFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not save the QR code'**
-  String get devtoolsQrSaveFailed;
+  /// **'body truncated for display'**
+  String get devtoolsBodyTruncated;
 
   /// No description provided for @settingsBubbles.
   ///
