@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../wechat/theme.dart';
 import 'codec_tools.dart';
+import 'http_tool.dart';
 import 'misc_tools.dart';
 import 'qr_tool.dart';
 import 'text_tools.dart';
@@ -85,6 +86,11 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
       builder: () => const JsonTool(),
     ),
     _ToolEntry(
+      icon: Icons.code,
+      title: l10n.devtoolsToolXml,
+      builder: () => const XmlTool(),
+    ),
+    _ToolEntry(
       icon: Icons.fingerprint,
       title: l10n.devtoolsToolHash,
       builder: () => const HashTool(),
@@ -98,6 +104,11 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
       icon: Icons.schedule,
       title: l10n.devtoolsToolTimestamp,
       builder: () => const TimestampTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.alarm,
+      title: l10n.devtoolsToolCron,
+      builder: () => const CronTool(),
     ),
     _ToolEntry(
       icon: Icons.palette_outlined,
@@ -120,9 +131,19 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
       builder: () => const RegexTool(),
     ),
     _ToolEntry(
+      icon: Icons.difference,
+      title: l10n.devtoolsToolDiff,
+      builder: () => const DiffTool(),
+    ),
+    _ToolEntry(
       icon: Icons.qr_code_2,
       title: l10n.devtoolsToolQr,
       builder: () => const QrTool(),
+    ),
+    _ToolEntry(
+      icon: Icons.http,
+      title: l10n.devtoolsToolHttp,
+      builder: () => const HttpTool(),
     ),
   ];
 
@@ -155,18 +176,30 @@ class _DevtoolsPageState extends State<DevtoolsPage> {
 
   Widget _buildList(AppLocalizations l10n) {
     final tools = _tools(l10n);
-    return ListView(
+    // A GridView with a fixed cell height, not a Wrap of fixed-width cards
+    // and not an aspect ratio: the column count still adapts to the width,
+    // the cell height is whatever the card needs at this text scale, and
+    // neither a narrow window nor a 200% font can push content outside its
+    // cell. `childAspectRatio` was the bug — it derived height from width,
+    // so every narrow column overflowed.
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    return GridView.builder(
       padding: WeChat.pagePadding,
-      children: [
-        for (var i = 0; i < tools.length; i++) ...[
-          if (i > 0) const SizedBox(height: WeChat.sectionGap),
-          _ToolTile(
-            icon: tools[i].icon,
-            title: tools[i].title,
-            onTap: () => _setOpen(i),
-          ),
-        ],
-      ],
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 170,
+        mainAxisSpacing: WeChat.sectionGap,
+        crossAxisSpacing: WeChat.sectionGap,
+        // ~84px of card at 1x text (padding, icon, gap, one title line);
+        // the text-sized share grows with the scale so a large-font user
+        // does not get a title clipped by the cell.
+        mainAxisExtent: 78 + 20 * textScale,
+      ),
+      itemCount: tools.length,
+      itemBuilder: (context, i) => _ToolCard(
+        icon: tools[i].icon,
+        title: tools[i].title,
+        onTap: () => _setOpen(i),
+      ),
     );
   }
 }
@@ -201,7 +234,11 @@ class _ToolHeader extends StatelessWidget {
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.arrow_back),
+            icon: Icon(
+              Directionality.of(context) == TextDirection.rtl
+                  ? Icons.arrow_forward
+                  : Icons.arrow_back,
+            ),
             onPressed: onBack,
             tooltip: l10n.back,
           ),
@@ -220,9 +257,9 @@ class _ToolHeader extends StatelessWidget {
   }
 }
 
-/// One row of the tool list: icon, name, chevron.
-class _ToolTile extends StatelessWidget {
-  const _ToolTile({
+/// One cell of the tool grid: icon above name, like an app launcher.
+class _ToolCard extends StatelessWidget {
+  const _ToolCard({
     required this.icon,
     required this.title,
     required this.onTap,
@@ -236,6 +273,7 @@ class _ToolTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = WeChatColors.of(context);
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(WeChat.cardRadius),
@@ -244,21 +282,26 @@ class _ToolTile extends StatelessWidget {
             horizontal: WeChat.cardPadding,
             vertical: 14,
           ),
-          child: Row(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 22, color: colors.bubbleText),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: WeChat.fontSizeLabel,
-                    fontWeight: FontWeight.w500,
-                    color: colors.bubbleText,
-                  ),
+              // `brandStrong`, not `brand`: the tile *is* a clickable brand
+              // action, and plain `brand` green on the card measures ~2.4:1
+              // — under the 3:1 a meaningful glyph needs. The strong
+              // variant clears AA in both themes.
+              Icon(icon, size: 30, color: colors.brandStrong),
+              const SizedBox(height: 8),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: WeChat.fontSizeMeta,
+                  fontWeight: FontWeight.w500,
+                  color: colors.bubbleText,
                 ),
               ),
-              Icon(Icons.chevron_right, size: 20, color: colors.secondaryText),
             ],
           ),
         ),

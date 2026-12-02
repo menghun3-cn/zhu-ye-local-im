@@ -1297,6 +1297,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsToolJson => 'JSON';
 
   @override
+  String get devtoolsToolXml => 'XML';
+
+  @override
   String get devtoolsToolHash => '哈希计算';
 
   @override
@@ -1304,6 +1307,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get devtoolsToolTimestamp => '时间戳';
+
+  @override
+  String get devtoolsToolCron => 'Cron';
 
   @override
   String get devtoolsToolColor => '颜色转换';
@@ -1318,7 +1324,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsToolRegex => '正则表达式';
 
   @override
+  String get devtoolsToolDiff => '文本差异';
+
+  @override
   String get devtoolsToolQr => '二维码';
+
+  @override
+  String get devtoolsToolHttp => 'HTTP';
 
   @override
   String get devtoolsTimestampHint => 'Unix 时间戳或 ISO 8601 时间';
@@ -1458,6 +1470,72 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get devtoolsQrSaveFailed => '无法保存二维码';
+
+  @override
+  String get devtoolsErrorNotXml => '不是合法的 XML';
+
+  @override
+  String get devtoolsErrorXmlTooComplex => 'XML 格式有效，但嵌套层级超出本工具可处理的范围';
+
+  @override
+  String get devtoolsErrorBadCron => '不是合法的 Cron 表达式';
+
+  @override
+  String get devtoolsErrorDiffTooLarge => '文本过多无法对比——每侧最多 1500 行';
+
+  @override
+  String devtoolsErrorHttpFailed(String detail) {
+    return '请求失败：$detail';
+  }
+
+  @override
+  String get devtoolsDiffBefore => '原文';
+
+  @override
+  String get devtoolsDiffAfter => '新文';
+
+  @override
+  String get devtoolsCronExpression => 'Cron 表达式';
+
+  @override
+  String get devtoolsCronNextRun => '下次运行';
+
+  @override
+  String get devtoolsCronNoRuns => '未来 10 年内没有运行时间';
+
+  @override
+  String get devtoolsHttpUrl => 'URL';
+
+  @override
+  String get devtoolsHttpHeaders => '请求头——每行一个，Name: value';
+
+  @override
+  String get devtoolsHttpBody => '请求体';
+
+  @override
+  String get devtoolsHttpSend => '发送';
+
+  @override
+  String get devtoolsHttpSending => '发送中…';
+
+  @override
+  String get devtoolsHttpTruncated => '响应超过 5 MB，已截断';
+
+  @override
+  String get devtoolsHttpHeadersTruncated => '响应头过多，仅显示前面部分';
+
+  @override
+  String get devtoolsHttpCharsetFallback =>
+      '响应声明了本工具无法解码的字符集，正文按 UTF-8 显示，字符可能显示异常';
+
+  @override
+  String get devtoolsHttpResponse => '响应';
+
+  @override
+  String get devtoolsHttpCancel => '取消';
+
+  @override
+  String get devtoolsCopyAll => '复制全部';
 
   @override
   String get settingsBubbles => '消息气泡';

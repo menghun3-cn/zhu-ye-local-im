@@ -43,10 +43,10 @@ that need nothing beyond the Dart SDK and dependencies already in
 hashes (`crypto`, already a dependency), UUID v4 (`Random.secure`),
 timestamp conversion, HEX/RGB/HSL colour conversion, word count, password
 generation, regex testing, and QR generation (`qr_flutter`, already a
-dependency for link-share codes). Deferred to later batches: XML formatting
-(needs the `xml` package), Cron parsing, text diff, AES/DES/3DES (needs a
-crypto dependency decision), and the HTTP request tester (needs a policy
-decision about what a LAN tool may reach).
+dependency for link-share codes). XML formatting, Cron parsing, text diff
+and the HTTP request tester shipped in batch two — see
+[2026-12-01-developer-toolbox-batch2.md](2026-12-01-developer-toolbox-batch2.md).
+AES/DES/3DES remains deferred pending a crypto dependency decision.
 
 Every transformation lives in `lib/core/devtools/devtools.dart` as plain
 Dart, exported through `core.dart`, so `dart test` covers it without a
@@ -168,8 +168,9 @@ second navigation concept the toolbox does not yet earn.
 ## Consequences
 
 The My page gains one card; nothing else in the navigation changes. Nineteen
-tools are promised by the request but eleven ship here — the remaining eight
-are tracked as follow-up batches rather than silently absent, which is also
+tools are promised by the request; fifteen have shipped across two batches —
+the remaining AES/DES/3DES set is tracked as a follow-up rather than silently
+absent, which is also
 why the card summary says "codecs, hashes, timestamps and other utilities"
 rather than promising the full list. Each tool is a small self-contained
 widget, so a later batch adds a registry entry and a file, not a redesign.
@@ -180,8 +181,8 @@ tool parses `hsl()`/`hsla()` in addition to hex and `rgb()`/`rgba()` so its
 own HSL output feeds back in; an alpha below 1 is refused rather than
 silently dropped, because `RgbColor` has no alpha channel and reporting the
 opaque colour would lie about what was typed. All tools
-are offline except none — even the deferred HTTP tester is the only one that
-would ever touch the network.
+are offline except the HTTP tester, the one tool that touches the network —
+its reach decision is recorded in the batch-two note.
 
 One consequence worth stating plainly: copying a generated password goes
 through the system clipboard like every other copy in the app, which means

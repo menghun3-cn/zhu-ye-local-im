@@ -2365,6 +2365,12 @@ abstract class AppLocalizations {
   /// **'JSON'**
   String get devtoolsToolJson;
 
+  /// No description provided for @devtoolsToolXml.
+  ///
+  /// In en, this message translates to:
+  /// **'XML'**
+  String get devtoolsToolXml;
+
   /// No description provided for @devtoolsToolHash.
   ///
   /// In en, this message translates to:
@@ -2382,6 +2388,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Timestamp'**
   String get devtoolsToolTimestamp;
+
+  /// No description provided for @devtoolsToolCron.
+  ///
+  /// In en, this message translates to:
+  /// **'Cron'**
+  String get devtoolsToolCron;
 
   /// No description provided for @devtoolsToolColor.
   ///
@@ -2407,11 +2419,23 @@ abstract class AppLocalizations {
   /// **'Regex'**
   String get devtoolsToolRegex;
 
+  /// No description provided for @devtoolsToolDiff.
+  ///
+  /// In en, this message translates to:
+  /// **'Diff'**
+  String get devtoolsToolDiff;
+
   /// No description provided for @devtoolsToolQr.
   ///
   /// In en, this message translates to:
   /// **'QR code'**
   String get devtoolsToolQr;
+
+  /// No description provided for @devtoolsToolHttp.
+  ///
+  /// In en, this message translates to:
+  /// **'HTTP'**
+  String get devtoolsToolHttp;
 
   /// No description provided for @devtoolsTimestampHint.
   ///
@@ -2682,6 +2706,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not save the QR code'**
   String get devtoolsQrSaveFailed;
+
+  /// No description provided for @devtoolsErrorNotXml.
+  ///
+  /// In en, this message translates to:
+  /// **'Not valid XML'**
+  String get devtoolsErrorNotXml;
+
+  /// No description provided for @devtoolsErrorXmlTooComplex.
+  ///
+  /// In en, this message translates to:
+  /// **'Valid XML, but nested too deeply for this tool'**
+  String get devtoolsErrorXmlTooComplex;
+
+  /// No description provided for @devtoolsErrorBadCron.
+  ///
+  /// In en, this message translates to:
+  /// **'Not a valid cron expression'**
+  String get devtoolsErrorBadCron;
+
+  /// No description provided for @devtoolsErrorDiffTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'Too much text to diff — each side is limited to 1500 lines'**
+  String get devtoolsErrorDiffTooLarge;
+
+  /// No description provided for @devtoolsErrorHttpFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Request failed: {detail}'**
+  String devtoolsErrorHttpFailed(String detail);
+
+  /// No description provided for @devtoolsDiffBefore.
+  ///
+  /// In en, this message translates to:
+  /// **'Before'**
+  String get devtoolsDiffBefore;
+
+  /// No description provided for @devtoolsDiffAfter.
+  ///
+  /// In en, this message translates to:
+  /// **'After'**
+  String get devtoolsDiffAfter;
+
+  /// No description provided for @devtoolsCronExpression.
+  ///
+  /// In en, this message translates to:
+  /// **'Cron expression'**
+  String get devtoolsCronExpression;
+
+  /// No description provided for @devtoolsCronNextRun.
+  ///
+  /// In en, this message translates to:
+  /// **'Next run'**
+  String get devtoolsCronNextRun;
+
+  /// No description provided for @devtoolsCronNoRuns.
+  ///
+  /// In en, this message translates to:
+  /// **'No runs in the next 10 years'**
+  String get devtoolsCronNoRuns;
+
+  /// No description provided for @devtoolsHttpUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'URL'**
+  String get devtoolsHttpUrl;
+
+  /// No description provided for @devtoolsHttpHeaders.
+  ///
+  /// In en, this message translates to:
+  /// **'Headers — one per line, Name: value'**
+  String get devtoolsHttpHeaders;
+
+  /// No description provided for @devtoolsHttpBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Body'**
+  String get devtoolsHttpBody;
+
+  /// No description provided for @devtoolsHttpSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get devtoolsHttpSend;
+
+  /// No description provided for @devtoolsHttpSending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending…'**
+  String get devtoolsHttpSending;
+
+  /// No description provided for @devtoolsHttpTruncated.
+  ///
+  /// In en, this message translates to:
+  /// **'response truncated at 5 MB'**
+  String get devtoolsHttpTruncated;
+
+  /// No description provided for @devtoolsHttpHeadersTruncated.
+  ///
+  /// In en, this message translates to:
+  /// **'response headers truncated — only the first are shown'**
+  String get devtoolsHttpHeadersTruncated;
+
+  /// No description provided for @devtoolsHttpCharsetFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'response declared a charset this tool cannot decode — body shown as UTF-8, characters may look wrong'**
+  String get devtoolsHttpCharsetFallback;
+
+  /// No description provided for @devtoolsHttpResponse.
+  ///
+  /// In en, this message translates to:
+  /// **'Response'**
+  String get devtoolsHttpResponse;
+
+  /// No description provided for @devtoolsHttpCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get devtoolsHttpCancel;
+
+  /// No description provided for @devtoolsCopyAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy all'**
+  String get devtoolsCopyAll;
 
   /// No description provided for @settingsBubbles.
   ///
