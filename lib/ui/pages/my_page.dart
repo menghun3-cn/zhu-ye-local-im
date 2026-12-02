@@ -226,6 +226,13 @@ class _MyPageState extends State<MyPage> {
       canPop: !(widget.isVisible && _currentSubPage != null),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        // A soft keyboard owns the first back press: dismissing it is the
+        // platform's convention, and stepping a navigation level while the
+        // user is still typing would steal the press — and the input.
+        if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+          FocusManager.instance.primaryFocus?.unfocus();
+          return;
+        }
         if (_currentSubPage == _SubPage.devtools &&
             _devtoolsToolIndex != null) {
           setState(() => _devtoolsToolIndex = null);

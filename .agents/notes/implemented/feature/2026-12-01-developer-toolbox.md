@@ -32,7 +32,10 @@ steps the button through every level — open tool → tool list → card list �
 with the toolbox's open index lifted into `MyPage` (`openToolIndex` /
 `onOpenToolIndexChanged`) so the scope can reach it; while a tool is open
 the outer `SubPageHeader` steps aside, so exactly one back arrow is ever on
-screen.
+screen. One refinement: while the soft keyboard is up (`viewInsets.bottom
+> 0`), the first back press only unfocuses — dismissing the keyboard is the
+platform's convention, and stepping a navigation level mid-typing would
+steal the press and strand the input.
 
 The toolbox ships in batches. This change lands the framework plus the tools
 that need nothing beyond the Dart SDK and dependencies already in

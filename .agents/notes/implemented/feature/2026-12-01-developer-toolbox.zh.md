@@ -25,7 +25,9 @@ Status: implemented
 走完：打开的工具 → 工具列表 → 卡片列表；工具的打开索引上收到
 `MyPage`（`openToolIndex` / `onOpenToolIndexChanged`）让作用域能够
 触及它；工具打开期间外层 `SubPageHeader` 让位，屏幕上永远只有一条
-返回路径。
+返回路径。一处细化：软键盘弹出时（`viewInsets.bottom > 0`），第一次
+返回只负责收起焦点——收起键盘是平台惯例，在输入中途跳一层导航会
+抢走按键并让输入悬空。
 
 工具箱分批交付。本次落地框架加上只需要 Dart SDK 和 `pubspec.yaml` 里已有
 依赖的工具：Base64、URL 组件编解码、JSON 格式化/压缩、MD5/SHA 哈希
