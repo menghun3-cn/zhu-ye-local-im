@@ -616,13 +616,19 @@
   "devtoolsQrHint": "Scan with a phone camera to open",
   "devtoolsQrTooLong": "Too long for a QR code — shorten the text",
   "devtoolsRegexTimedOut": "The pattern took too long — try a simpler one",
-  "devtoolsRegexTruncated": "Only the first matches are shown",
+  "devtoolsRegexTruncated": "Only the first {kept} of {total} matches are kept — the copy button carries exactly these",
+  "@devtoolsRegexTruncated": {
+    "placeholders": {
+      "kept": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
   "devtoolsCopyFailed": "Copy failed",
   "devtoolsOutputTruncated": "Output truncated for display — copy for the full text",
   "devtoolsErrorNotBase64": "Not valid Base64",
   "devtoolsErrorBadUrlEncoding": "Not valid URL encoding",
   "devtoolsErrorNotJson": "Not valid JSON",
-  "devtoolsErrorJsonTooComplex": "Valid JSON, but too deeply nested or with a number this tool cannot represent",
+  "devtoolsErrorJsonTooComplex": "Valid JSON, but nested too deeply for this tool",
   "devtoolsErrorBadPattern": "Invalid regular expression",
   "devtoolsErrorPasswordOptions": "These options cannot produce a password",
   "devtoolsErrorTimestamp": "Not a recognizable timestamp",

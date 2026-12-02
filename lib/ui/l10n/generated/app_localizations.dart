@@ -2602,8 +2602,8 @@ abstract class AppLocalizations {
   /// No description provided for @devtoolsRegexTruncated.
   ///
   /// In en, this message translates to:
-  /// **'Only the first matches are shown'**
-  String get devtoolsRegexTruncated;
+  /// **'Only the first {kept} of {total} matches are kept — the copy button carries exactly these'**
+  String devtoolsRegexTruncated(int kept, int total);
 
   /// No description provided for @devtoolsCopyFailed.
   ///
@@ -2638,7 +2638,7 @@ abstract class AppLocalizations {
   /// No description provided for @devtoolsErrorJsonTooComplex.
   ///
   /// In en, this message translates to:
-  /// **'Valid JSON, but too deeply nested or with a number this tool cannot represent'**
+  /// **'Valid JSON, but nested too deeply for this tool'**
   String get devtoolsErrorJsonTooComplex;
 
   /// No description provided for @devtoolsErrorBadPattern.

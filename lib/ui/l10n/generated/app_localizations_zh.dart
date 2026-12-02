@@ -1416,7 +1416,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsRegexTimedOut => '表达式耗时过长——请换一个更简单的';
 
   @override
-  String get devtoolsRegexTruncated => '仅显示前若干条匹配';
+  String devtoolsRegexTruncated(int kept, int total) {
+    return '共 $total 条匹配，仅保留前 $kept 条——复制按钮复制的正是这些';
+  }
 
   @override
   String get devtoolsCopyFailed => '复制失败';
@@ -1434,7 +1436,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsErrorNotJson => '不是合法的 JSON';
 
   @override
-  String get devtoolsErrorJsonTooComplex => 'JSON 格式有效，但嵌套过深或包含无法精确表示的数字';
+  String get devtoolsErrorJsonTooComplex => 'JSON 格式有效，但嵌套深度超出本工具可处理的范围';
 
   @override
   String get devtoolsErrorBadPattern => '正则表达式无效';

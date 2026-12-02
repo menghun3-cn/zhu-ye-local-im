@@ -1487,7 +1487,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'The pattern took too long — try a simpler one';
 
   @override
-  String get devtoolsRegexTruncated => 'Only the first matches are shown';
+  String devtoolsRegexTruncated(int kept, int total) {
+    return 'Only the first $kept of $total matches are kept — the copy button carries exactly these';
+  }
 
   @override
   String get devtoolsCopyFailed => 'Copy failed';
@@ -1507,7 +1509,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get devtoolsErrorJsonTooComplex =>
-      'Valid JSON, but too deeply nested or with a number this tool cannot represent';
+      'Valid JSON, but nested too deeply for this tool';
 
   @override
   String get devtoolsErrorBadPattern => 'Invalid regular expression';

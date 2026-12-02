@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:isolate';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/core.dart';
@@ -19,10 +22,32 @@ class _HashToolState extends State<HashTool> {
   final _controller = TextEditingController();
   Map<String, String> _digests = const {};
 
+  /// Monotonic id of the newest hash request — only it may write back, so
+  /// a slow worker can never overwrite fresher input's digests.
+  int _hashRequest = 0;
+
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  void _recompute(String text) {
+    final request = ++_hashRequest;
+    if (text.isEmpty) {
+      setState(() => _digests = const {});
+      return;
+    }
+    // Hashing a megabyte under every algorithm costs hundreds of
+    // milliseconds of pure CPU; on the UI isolate that is a visible
+    // stutter once per debounced pause, so the work goes to a worker.
+    unawaited(
+      Isolate.run(() => hashAll(text)).then((digests) {
+        if (mounted && request == _hashRequest) {
+          setState(() => _digests = digests);
+        }
+      }),
+    );
   }
 
   @override
@@ -34,9 +59,7 @@ class _HashToolState extends State<HashTool> {
         DevToolInput(
           label: l10n.devtoolsInput,
           controller: _controller,
-          onChanged: (text) => setState(
-            () => _digests = text.isEmpty ? const {} : hashAll(text),
-          ),
+          onChanged: _recompute,
         ),
         if (_digests.isNotEmpty) ...[
           const SizedBox(height: WeChat.sectionGap),

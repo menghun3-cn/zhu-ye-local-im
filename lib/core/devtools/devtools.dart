@@ -73,22 +73,26 @@ class DevtoolsTooComplexException extends FormatException {
   DevtoolsTooComplexException(super.message);
 }
 
-/// Re-serializes [input] as indented JSON.
+/// Re-indents [input] without decoding it.
 ///
-/// Throws [FormatException] when [input] is not JSON — including input that
-/// is too deeply nested or carries a number JSON cannot represent exactly,
-/// both of which would otherwise escape as a stack overflow or a
-/// `JsonUnsupportedObjectError` the caller never sees.
+/// Pretty-printing goes through `jsonDecode`/`JsonEncoder` would be lossy
+/// twice over: the decoder reads `9223372036854775807.0` as a double and
+/// the encoder writes back `9223372036854776000.0`, silently changing the
+/// document — and `1e999` does not survive the round trip at all. The
+/// printer below is a single pass that copies every literal byte for byte
+/// and only rewrites the insignificant whitespace, so a document the tool
+/// cannot fully *represent* is still formatted *honestly*.
+///
+/// Throws [FormatException] when [input] is not JSON — including input
+/// nested past [jsonMaxDepth], which `jsonDecode`'s own recursion could
+/// not survive.
 String jsonFormat(String input) {
-  _checkJson(input, checkNumbers: true);
-  try {
-    final decoded = jsonDecode(input);
-    return const JsonEncoder.withIndent('  ').convert(decoded);
-  } on FormatException {
-    rethrow;
-  } on Object catch (e) {
-    throw FormatException('Cannot format JSON: $e');
-  }
+  _checkJsonDepth(input);
+  // Validation only — the decoded tree is discarded, exactly as in
+  // [jsonMinify]: a literal the decoder cannot represent exactly still
+  // formats, because the output keeps the bytes it was given.
+  jsonDecode(input);
+  return _prettyPrintJson(input);
 }
 
 /// The minified form of [input]: insignificant whitespace removed, every
@@ -102,7 +106,7 @@ String jsonFormat(String input) {
 ///
 /// Throws [FormatException] on non-JSON, same as [jsonFormat].
 String jsonMinify(String input) {
-  _checkJson(input, checkNumbers: false);
+  _checkJsonDepth(input);
   // Validation only — the decoded tree is discarded on purpose, so a
   // literal the decoder cannot represent exactly (1e999, a huge integer)
   // still minifies: the output keeps the bytes it was given.
@@ -110,11 +114,11 @@ String jsonMinify(String input) {
   return _stripJsonWhitespace(input);
 }
 
-/// One pass over [input]: bounds nesting at [jsonMaxDepth] and, when
-/// [checkNumbers] is set, refuses numeric literals that would not survive a
-/// decode/encode round trip — integers beyond int64 and doubles that are
-/// non-finite or underflow to zero.
-void _checkJson(String input, {required bool checkNumbers}) {
+/// One pass over [input] bounding nesting at [jsonMaxDepth]. The scan skips
+/// string contents, so brackets inside a string cannot confuse it. Syntax
+/// itself is [jsonDecode]'s job — this only guards the recursion the
+/// decoder (and nothing else) still performs.
+void _checkJsonDepth(String input) {
   var depth = 0;
   var inString = false;
   var escaped = false;
@@ -134,10 +138,7 @@ void _checkJson(String input, {required bool checkNumbers}) {
     }
     if (c == 0x22) {
       inString = true;
-      i++;
-      continue;
-    }
-    if (c == 0x7B || c == 0x5B) {
+    } else if (c == 0x7B || c == 0x5B) {
       // '{' or '['
       depth++;
       if (depth > jsonMaxDepth) {
@@ -145,44 +146,81 @@ void _checkJson(String input, {required bool checkNumbers}) {
       }
     } else if (c == 0x7D || c == 0x5D) {
       depth--;
-    } else if (checkNumbers && (c == 0x2D || (c >= 0x30 && c <= 0x39))) {
-      var j = i + 1;
-      while (j < input.length && _isJsonNumberChar(input.codeUnitAt(j))) {
-        j++;
-      }
-      _checkJsonNumber(input.substring(i, j));
-      i = j;
-      continue;
     }
     i++;
   }
 }
 
-bool _isJsonNumberChar(int c) =>
-    (c >= 0x30 && c <= 0x39) ||
-    c == 0x2B || // +
-    c == 0x2D || // -
-    c == 0x2E || // .
-    c == 0x45 || // E
-    c == 0x65; // e
+/// Re-indents validated JSON, preserving every literal byte for byte.
+///
+/// The pass is iterative — a `List<bool>` tracks whether each open
+/// container has seen a member — so nesting depth costs heap, not stack,
+/// and numbers/strings are copied verbatim rather than re-encoded. A line
+/// break is emitted lazily: after `{`, `[` or `,`, and before a closer
+/// only when its container is non-empty, which keeps `{}` and `[]` inline.
+String _prettyPrintJson(String input) {
+  final out = StringBuffer();
+  final hasContent = <bool>[];
+  var inString = false;
+  var escaped = false;
+  var pendingBreak = false;
 
-void _checkJsonNumber(String token) {
-  if (RegExp(r'^-?\d+$').hasMatch(token)) {
-    // An integer literal that does not fit int64 decodes to a double and
-    // re-encodes with different digits — refuse rather than corrupt.
-    if (int.tryParse(token) == null) {
-      throw DevtoolsTooComplexException('JSON integer out of range');
+  String indent(int depth) => '  ' * depth;
+
+  for (var i = 0; i < input.length; i++) {
+    final c = input.codeUnitAt(i);
+    if (inString) {
+      out.writeCharCode(c);
+      if (escaped) {
+        escaped = false;
+      } else if (c == 0x5C) {
+        escaped = true;
+      } else if (c == 0x22) {
+        inString = false;
+      }
+      continue;
     }
-    return;
+    if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) {
+      continue; // insignificant whitespace
+    }
+    if (c == 0x7D || c == 0x5D) {
+      // '}' or ']': a break before the closer only when the container held
+      // something — an empty `{}` stays on one line.
+      if (hasContent.isNotEmpty && hasContent.last) {
+        out.write('\n${indent(hasContent.length - 1)}');
+      }
+      out.writeCharCode(c);
+      hasContent.removeLast();
+      pendingBreak = false;
+      continue;
+    }
+    if (pendingBreak) {
+      out.write('\n${indent(hasContent.length)}');
+      pendingBreak = false;
+    }
+    if (hasContent.isNotEmpty) {
+      hasContent[hasContent.length - 1] = true;
+    }
+    if (c == 0x7B || c == 0x5B) {
+      // '{' or '['
+      out.writeCharCode(c);
+      hasContent.add(false);
+      pendingBreak = true;
+    } else if (c == 0x2C) {
+      // ','
+      out.writeCharCode(c);
+      pendingBreak = true;
+    } else if (c == 0x3A) {
+      // ':'
+      out.write(': ');
+    } else if (c == 0x22) {
+      inString = true;
+      out.writeCharCode(c);
+    } else {
+      out.writeCharCode(c);
+    }
   }
-  final value = double.tryParse(token);
-  if (value == null || value.isInfinite || value.isNaN) {
-    throw DevtoolsTooComplexException('JSON number out of range');
-  }
-  if (value == 0 && RegExp(r'[1-9]').hasMatch(token)) {
-    // Underflow: `1e-999` is a nonzero literal that decodes to 0.0.
-    throw DevtoolsTooComplexException('JSON number out of range');
-  }
+  return out.toString();
 }
 
 /// Removes JSON's four insignificant whitespace characters outside string
@@ -656,18 +694,29 @@ Future<void> _acquireRegexScanSlot(Duration timeout) async {
       timeout,
       onTimeout: () => throw TimeoutException('regex scan queue'),
     );
-    _activeRegexScans++;
+    // The slot was handed over by _releaseRegexScanSlot and is already
+    // counted in _activeRegexScans — there is nothing to increment here.
   } on Object {
     _regexScanWaiters.remove(completer);
+    if (completer.isCompleted) {
+      // The handoff beat the timeout: the slot is ours but the caller is
+      // already gone, so pass it on rather than leaking it.
+      _releaseRegexScanSlot();
+    }
     rethrow;
   }
 }
 
 void _releaseRegexScanSlot() {
-  _activeRegexScans--;
   if (_regexScanWaiters.isNotEmpty) {
+    // Hand the permit straight to the next waiter without decrementing:
+    // the count never dips, so a brand-new caller cannot slip in and take
+    // a slot the waiter was already promised — that race used to admit
+    // slots+1 scans at once.
     _regexScanWaiters.removeAt(0).complete();
+    return;
   }
+  _activeRegexScans--;
 }
 
 /// Runs [regexMatches]-style matching on a separate isolate, kills it when
@@ -704,8 +753,12 @@ Future<RegexScan> regexScan(
   final deadline = Stopwatch()..start();
   await _acquireRegexScanSlot(timeout);
   try {
+    final remaining = timeout - deadline.elapsed;
+    if (remaining <= Duration.zero) {
+      throw TimeoutException('regex scan', timeout);
+    }
     final port = ReceivePort();
-    final isolate = await Isolate.spawn(_regexScanWorker, [
+    final spawnFuture = Isolate.spawn(_regexScanWorker, [
       pattern,
       text,
       caseSensitive,
@@ -715,12 +768,25 @@ Future<RegexScan> regexScan(
       maxKeep,
       port.sendPort,
     ]);
+    // The spawn draws from the same deadline: a spawn that cannot happen
+    // in the remaining budget fails now instead of starting the scan late.
+    // If it lands after we gave up, kill it rather than leak an isolate
+    // running an unbounded scan.
+    final isolate = await spawnFuture.timeout(
+      remaining,
+      onTimeout: () {
+        unawaited(
+          spawnFuture.then((late) => late.kill(priority: Isolate.immediate)),
+        );
+        throw TimeoutException('regex scan spawn', timeout);
+      },
+    );
     try {
-      final remaining = timeout - deadline.elapsed;
-      if (remaining <= Duration.zero) {
+      final left = timeout - deadline.elapsed;
+      if (left <= Duration.zero) {
         throw TimeoutException('regex scan', timeout);
       }
-      final reply = await port.first.timeout(remaining);
+      final reply = await port.first.timeout(left);
       final fields = reply as List<Object?>;
       if (fields[0] == 'error') {
         throw FormatException(fields[1] as String);

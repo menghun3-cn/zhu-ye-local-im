@@ -79,14 +79,54 @@ void main() {
       expect(jsonFormat(ok), isNotEmpty);
     });
 
-    test('format refuses numbers JSON cannot represent exactly', () {
-      expect(() => jsonFormat('{"n":1e999}'), throwsFormatException);
+    test('format keeps every literal byte, including big numbers', () {
+      // A decode/re-encode round trip rewrote 9223372036854775807.0 as
+      // 9223372036854776000.0; the lossless printer must not.
       expect(
-        () => jsonFormat('{"n":9223372036854775808}'),
-        throwsFormatException,
+        jsonFormat('{"n":9223372036854775807.0}'),
+        '{\n  "n": 9223372036854775807.0\n}',
       );
-      // But ordinary extremes are fine.
-      expect(jsonFormat('{"n":1e308}'), contains('1e+308'));
+      expect(jsonFormat('{"n":1e999}'), '{\n  "n": 1e999\n}');
+      expect(
+        jsonFormat('{"n":9223372036854775808}'),
+        '{\n  "n": 9223372036854775808\n}',
+      );
+      // The literal is carried verbatim — no `+` is invented for exponents.
+      expect(jsonFormat('{"n":1e308}'), '{\n  "n": 1e308\n}');
+    });
+
+    test('format preserves string escapes and empty containers', () {
+      expect(
+        jsonFormat('{"a":{},"b":[1,{"c":"x } y"}],"d":"A"}'),
+        '{\n'
+        '  "a": {},\n'
+        '  "b": [\n'
+        '    1,\n'
+        '    {\n'
+        '      "c": "x } y"\n'
+        '    }\n'
+        '  ],\n'
+        '  "d": "A"\n'
+        '}',
+      );
+      // An escape sequence inside a string is copied, not decoded:
+      // `A` must not come back as a bare `A`.
+      expect(jsonFormat('{"s":"\\u0041"}'), '{\n  "s": "\\u0041"\n}');
+    });
+
+    test('invalid JSON is a plain FormatException, not "too complex"', () {
+      // `1+2` is not a JSON number; the old number pre-scan mistook the `+`
+      // for exponent syntax and reported the input as valid-but-unhandled.
+      expect(
+        () => jsonFormat('{"a":1+2}'),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e is DevtoolsTooComplexException,
+            'tooComplex',
+            isFalse,
+          ),
+        ),
+      );
     });
 
     test('minify keeps literals the decoder cannot represent', () {

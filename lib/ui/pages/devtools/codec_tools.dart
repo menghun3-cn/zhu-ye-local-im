@@ -205,9 +205,8 @@ class _JsonToolState extends State<JsonTool> {
         _error = null;
       });
     } on DevtoolsTooComplexException {
-      // Valid JSON the tool declines to process — deep nesting or a number
-      // outside int64/double range. "Not JSON" would be a lie about input
-      // that parses fine.
+      // Valid JSON the tool declines to process — nesting past the depth
+      // cap. "Not JSON" would be a lie about input that parses fine.
       setState(() {
         _output = '';
         _error = AppLocalizations.of(context).devtoolsErrorJsonTooComplex;

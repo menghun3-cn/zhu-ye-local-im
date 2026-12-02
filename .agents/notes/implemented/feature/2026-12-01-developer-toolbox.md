@@ -78,32 +78,42 @@ ReDoS scans froze the app for minutes). Concurrency is therefore capped —
 the UI runs a single scan at a time and merges intermediate inputs into one
 queued rerun, while `regexScan` itself admits at most half the cores'
 worth of isolates; a scan that cannot start within its deadline fails as
-`TimeoutException` instead of spawning late. Queue wait, isolate spawn and
-the scan itself draw from one `Stopwatch`-measured deadline — two sequential
-`timeout` calls would silently double it. The same scan counts every
-match but keeps only the first 500, so a million-match pattern cannot flood
-the widget tree; the header still reports the true total. The result card
-renders at most 100 matches of 500 characters each — every kept match is
-still copied in full — because five hundred unbounded `SelectableText`s
-were measured taking seconds to lay out. All four `RegExp`
-flags the engine offers — case sensitivity, `multiLine`, `dotAll`,
-`unicode` — are exposed as chips and forwarded into the isolate.
+`TimeoutException` instead of spawning late, and the spawn itself draws
+from the same deadline — a spawn that lands after we gave up is killed
+rather than left running an unbounded scan. Slots are handed to waiters
+atomically: release completes the next waiter *without* decrementing, so
+the count never dips and a new caller cannot slip in and take a promised
+slot (the decrement-then-complete order used to admit slots+1 at once).
+Queue wait, isolate spawn and the scan itself draw from one
+`Stopwatch`-measured deadline — two sequential `timeout` calls would
+silently double it. The same scan counts every match but keeps only the
+first 500, so a million-match pattern cannot flood the widget tree; the
+header still reports the true total. The result card is a `DevToolOutput`
+like every other tool's — the same 4000-character display budget and the
+same copy-the-full-text channel — because five hundred unbounded
+`SelectableText`s were measured taking seconds to lay out, and a bespoke
+list let the shown text, the truncation hint and the copied text drift
+apart. The kept/total hint names exactly what the copy carries. All four
+`RegExp` flags the engine offers — case sensitivity, `multiLine`,
+`dotAll`, `unicode` — are exposed as chips and forwarded into the isolate.
 
-The JSON tools guard two failure shapes the decoder does not survive
-politely. Nesting is pre-scanned to `jsonMaxDepth` (512) before decoding,
-because `jsonDecode` and the encoder both recurse per level and a few
-thousand brackets overflow the isolate's stack — a crash, not a
-`FormatException`. `jsonFormat` additionally refuses integer literals beyond
-int64 and non-finite or underflowing doubles, since decode/encode would
-silently rewrite them (`9223372036854775808` would come back as
-`...6000.0`, and `1e999` escapes as `JsonUnsupportedObjectError`).
-`jsonMinify` instead strips whitespace without decoding for output, so every
-literal — big integers included — survives byte for byte; it still decodes
-once for validation, and only `FormatException` reaches the caller.
-Guard rejections throw `DevtoolsTooComplexException`, a `FormatException`
-subtype, so the tool can say "valid JSON, but too deeply nested or with a
-number it cannot represent" instead of the misleading "not JSON" — the
-same distinction the XML tool's depth cap makes.
+Both JSON tools are lossless: they strip or re-indent the *text* rather
+than decode and re-encode it, because that round trip is lossy —
+`9223372036854775807.0` comes back as `9223372036854776000.0`, and
+`1e999` does not survive at all. `jsonMinify` removes insignificant
+whitespace; `jsonFormat` re-indents in a single iterative pass that
+copies every literal byte for byte (empty containers stay inline, string
+escapes are never decoded). Both still run `jsonDecode` once for
+validation, and both pre-scan nesting to `jsonMaxDepth` (512) because the
+validator's own recursion overflows the stack on a few thousand brackets
+— a crash, not a `FormatException`. Guard rejections throw
+`DevtoolsTooComplexException`, a `FormatException` subtype, so the tool
+can say "valid JSON, but nested too deeply" instead of the misleading
+"not JSON" — the same distinction the XML tool's depth cap makes. There
+is deliberately no number pre-scan: the printers never interpret
+literals, so there is nothing a number could break — and a hand-rolled
+lexer once mistook `1+2` for an out-of-range number and mislabeled valid
+syntax as "too complex".
 
 Two details worth recording. The timestamp parser decides the Unix unit by
 *magnitude* — below 10^10 seconds (ten digits reaches the year 2286, while
@@ -119,9 +129,16 @@ so the card stays white in both themes rather than following the page.
 Its save button rasterizes the painted widget through a `RepaintBoundary`
 (quiet zone included) into a PNG the user picks a location for, which is
 what a desktop window needs to "take the code away". Result cards —
-timestamp, word count, regex matches — carry a copy button that puts the
-labelled multi-line text on the clipboard rather than the bare on-screen
-value.
+timestamp and word count — carry a copy button that puts the labelled
+multi-line text on the clipboard rather than the bare on-screen value;
+every other tool's result is a `DevToolOutput`, whose copy button always
+carries exactly the text it displays a bounded head of. The hash tool's
+`hashAll` runs inside `Isolate.run`: hashing a megabyte under every
+algorithm costs hundreds of milliseconds, which on the UI isolate is a
+visible stutter per debounced pause, and a request counter keeps a slow
+worker from overwriting fresher input's digests. FilterChip's selected
+state needed an explicit `selectedColor` (`brandSoft`) — the theme left
+it unset, so selected and unselected chips rendered identically.
 
 ## Alternatives considered
 
