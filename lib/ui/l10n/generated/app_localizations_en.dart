@@ -1519,6 +1519,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devtoolsErrorColor => 'Not a recognizable colour';
 
   @override
+  String get back => 'Back';
+
+  @override
+  String get devtoolsQrSaved => 'QR code saved';
+
+  @override
+  String get devtoolsQrSaveFailed => 'Could not save the QR code';
+
+  @override
   String get settingsBubbles => 'Message bubbles';
 
   @override

@@ -186,8 +186,12 @@ class _ToolHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = WeChatColors.of(context);
+    final l10n = AppLocalizations.of(context);
+    // Same metrics as SubPageHeader: when a tool opens, this header swaps
+    // in for the My page's own, and any difference in padding or title size
+    // would read as the whole page jumping.
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: colors.pageBackground,
         border: Border(bottom: BorderSide(color: colors.divider, width: 1)),
@@ -197,13 +201,13 @@ class _ToolHeader extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.arrow_back),
             onPressed: onBack,
-            tooltip: 'Back',
+            tooltip: l10n.back,
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 8),
           Text(
             title,
             style: TextStyle(
-              fontSize: WeChat.fontSizeTitle,
+              fontSize: 18,
               fontWeight: FontWeight.w600,
               color: colors.bubbleText,
             ),
@@ -232,7 +236,7 @@ class _ToolTile extends StatelessWidget {
     return Card(
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(WeChat.controlRadius),
+        borderRadius: BorderRadius.circular(WeChat.cardRadius),
         child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: WeChat.cardPadding,

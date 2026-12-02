@@ -45,7 +45,17 @@ class _WordCountToolState extends State<WordCountTool> {
           child: Padding(
             padding: const EdgeInsets.all(WeChat.cardPadding),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    tooltip: l10n.copySelection,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => copyDevToolText(context, _statsText(l10n)),
+                  ),
+                ),
                 FactLine(l10n.devtoolsStatsCharacters, '${_stats.characters}'),
                 FactLine(
                   l10n.devtoolsStatsNoWhitespace,
@@ -61,6 +71,14 @@ class _WordCountToolState extends State<WordCountTool> {
       ],
     );
   }
+
+  /// The five counts as copyable text, one labelled line each.
+  String _statsText(AppLocalizations l10n) =>
+      '${l10n.devtoolsStatsCharacters}: ${_stats.characters}\n'
+      '${l10n.devtoolsStatsNoWhitespace}: ${_stats.charactersNoWhitespace}\n'
+      '${l10n.devtoolsStatsWords}: ${_stats.words}\n'
+      '${l10n.devtoolsStatsLines}: ${_stats.lines}\n'
+      '${l10n.devtoolsStatsBytes}: ${_stats.bytes}';
 }
 
 /// A regular-expression tester: pattern on top, text below, matches listed.
@@ -263,13 +281,29 @@ class _RegexToolState extends State<RegexTool> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    l10n.devtoolsRegexMatchCount(scan.total),
-                    style: TextStyle(
-                      fontSize: WeChat.fontSizeMeta,
-                      fontWeight: FontWeight.w600,
-                      color: WeChatColors.of(context).secondaryText,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.devtoolsRegexMatchCount(scan.total),
+                          style: TextStyle(
+                            fontSize: WeChat.fontSizeMeta,
+                            fontWeight: FontWeight.w600,
+                            color: WeChatColors.of(context).secondaryText,
+                          ),
+                        ),
+                      ),
+                      if (scan.matches.isNotEmpty)
+                        IconButton(
+                          icon: const Icon(Icons.copy_outlined, size: 18),
+                          tooltip: l10n.copySelection,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => copyDevToolText(
+                            context,
+                            scan.matches.map(_formatMatch).join('\n'),
+                          ),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   if (scan.matches.isEmpty)

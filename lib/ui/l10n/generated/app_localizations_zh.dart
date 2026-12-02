@@ -1446,6 +1446,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsErrorColor => '无法识别的颜色';
 
   @override
+  String get back => '返回';
+
+  @override
+  String get devtoolsQrSaved => '二维码已保存';
+
+  @override
+  String get devtoolsQrSaveFailed => '无法保存二维码';
+
+  @override
   String get settingsBubbles => '消息气泡';
 
   @override

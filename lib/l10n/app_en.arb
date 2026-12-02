@@ -626,6 +626,9 @@
   "devtoolsErrorPasswordOptions": "These options cannot produce a password",
   "devtoolsErrorTimestamp": "Not a recognizable timestamp",
   "devtoolsErrorColor": "Not a recognizable colour",
+  "back": "Back",
+  "devtoolsQrSaved": "QR code saved",
+  "devtoolsQrSaveFailed": "Could not save the QR code",
 
   "settingsBubbles": "Message bubbles",
   "bubbleSkinMine": "Bubbles I send",

@@ -147,7 +147,20 @@ class _TimestampToolState extends State<TimestampTool> {
             child: Padding(
               padding: const EdgeInsets.all(WeChat.cardPadding),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      icon: const Icon(Icons.copy_outlined, size: 18),
+                      tooltip: l10n.copySelection,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => copyDevToolText(
+                        context,
+                        _conversionText(l10n, conversion),
+                      ),
+                    ),
+                  ),
                   FactLine(
                     l10n.devtoolsTimestampUnixSeconds,
                     '${conversion.unixSeconds}',
@@ -166,6 +179,13 @@ class _TimestampToolState extends State<TimestampTool> {
       ],
     );
   }
+
+  /// The whole conversion as copyable text, one labelled line per field.
+  String _conversionText(AppLocalizations l10n, TimestampConversion c) =>
+      '${l10n.devtoolsTimestampUnixSeconds}: ${c.unixSeconds}\n'
+      '${l10n.devtoolsTimestampUnixMillis}: ${c.unixMillis}\n'
+      '${l10n.devtoolsTimestampIsoUtc}: ${c.isoUtc}\n'
+      '${l10n.devtoolsTimestampIsoLocal}: ${c.isoLocal}';
 }
 
 /// Colour format conversion —HEX, RGB and HSL of whatever parses.
@@ -247,7 +267,7 @@ class _ColorSwatch extends StatelessWidget {
     return Container(
       width: 20,
       height: 20,
-      margin: const EdgeInsets.only(right: 4),
+      margin: const EdgeInsets.only(right: 8),
       decoration: BoxDecoration(
         color: Color.fromARGB(255, color.r, color.g, color.b),
         borderRadius: BorderRadius.circular(4),
@@ -274,6 +294,20 @@ class _PasswordToolState extends State<PasswordTool> {
   bool _symbols = false;
   String _password = '';
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    // A password tool that opens empty asks the user to press a button
+    // before it shows anything — the defaults are valid, so show one.
+    _password = generatePassword(
+      length: _length,
+      upper: _upper,
+      lower: _lower,
+      digits: _digits,
+      symbols: _symbols,
+    );
+  }
 
   void _generate() {
     try {
@@ -308,29 +342,42 @@ class _PasswordToolState extends State<PasswordTool> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Text(
+                // On a narrow card the label and the slider compete for the
+                // same row; stacking them keeps the slider usable instead of
+                // squeezing it to a sliver.
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final label = Text(
                       '${l10n.devtoolsPasswordLength}: $_length',
                       style: TextStyle(
                         fontSize: WeChat.fontSizeMeta,
                         color: colors.secondaryText,
                       ),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        value: _length.toDouble(),
-                        min: 4,
-                        max: 64,
-                        divisions: 60,
-                        onChanged: (value) =>
-                            setState(() => _length = value.round()),
-                        // Regenerate once the drag ends rather than on every
-                        // tick — a new password per pixel is just noise.
-                        onChangeEnd: (_) => _generate(),
-                      ),
-                    ),
-                  ],
+                    );
+                    final slider = Slider(
+                      value: _length.toDouble(),
+                      min: 4,
+                      max: 64,
+                      divisions: 60,
+                      onChanged: (value) =>
+                          setState(() => _length = value.round()),
+                      // Regenerate once the drag ends rather than on every
+                      // tick — a new password per pixel is just noise.
+                      onChangeEnd: (_) => _generate(),
+                    );
+                    if (constraints.maxWidth < 400) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [label, slider],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        label,
+                        Expanded(child: slider),
+                      ],
+                    );
+                  },
                 ),
                 Wrap(
                   spacing: 8,

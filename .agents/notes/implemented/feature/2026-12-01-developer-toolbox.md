@@ -99,6 +99,12 @@ decoding, because pasted Base64 routinely arrives wrapped at 64 columns.
 And QR generation renders through `QrImageView` on a
 white container — a QR code is only scannable against a light quiet zone,
 so the card stays white in both themes rather than following the page.
+Its save button rasterizes the painted widget through a `RepaintBoundary`
+(quiet zone included) into a PNG the user picks a location for, which is
+what a desktop window needs to "take the code away". Result cards —
+timestamp, word count, regex matches — carry a copy button that puts the
+labelled multi-line text on the clipboard rather than the bare on-screen
+value.
 
 ## Alternatives considered
 

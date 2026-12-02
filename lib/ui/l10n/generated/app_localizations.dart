@@ -2659,6 +2659,24 @@ abstract class AppLocalizations {
   /// **'Not a recognizable colour'**
   String get devtoolsErrorColor;
 
+  /// No description provided for @back.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get back;
+
+  /// No description provided for @devtoolsQrSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'QR code saved'**
+  String get devtoolsQrSaved;
+
+  /// No description provided for @devtoolsQrSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the QR code'**
+  String get devtoolsQrSaveFailed;
+
   /// No description provided for @settingsBubbles.
   ///
   /// In en, this message translates to:

@@ -449,6 +449,9 @@
   "devtoolsErrorPasswordOptions": "当前选项无法生成密码",
   "devtoolsErrorTimestamp": "无法识别的时间戳",
   "devtoolsErrorColor": "无法识别的颜色",
+  "back": "返回",
+  "devtoolsQrSaved": "二维码已保存",
+  "devtoolsQrSaveFailed": "无法保存二维码",
 
   "settingsBubbles": "消息气泡",
   "bubbleSkinMine": "我发出的气泡",
