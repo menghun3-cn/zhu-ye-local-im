@@ -1321,6 +1321,219 @@ class AppLocalizationsEn extends AppLocalizations {
   String get myViewDetails => 'View details';
 
   @override
+  String get myCardDevTools => 'Developer toolbox';
+
+  @override
+  String get myCardDevToolsSummary =>
+      'Codecs, hashes, timestamps and other utilities';
+
+  @override
+  String get devtoolsTitle => 'Developer toolbox';
+
+  @override
+  String get devtoolsInput => 'Input';
+
+  @override
+  String get devtoolsOutput => 'Output';
+
+  @override
+  String get devtoolsOutputEmpty => 'Output appears here';
+
+  @override
+  String get devtoolsCopied => 'Copied';
+
+  @override
+  String get devtoolsEncode => 'Encode';
+
+  @override
+  String get devtoolsDecode => 'Decode';
+
+  @override
+  String get devtoolsFormat => 'Format';
+
+  @override
+  String get devtoolsMinify => 'Minify';
+
+  @override
+  String get devtoolsGenerate => 'Generate';
+
+  @override
+  String get devtoolsToolBase64 => 'Base64';
+
+  @override
+  String get devtoolsToolUrl => 'URL codec';
+
+  @override
+  String get devtoolsToolJson => 'JSON';
+
+  @override
+  String get devtoolsToolHash => 'Hash';
+
+  @override
+  String get devtoolsToolUuid => 'UUID';
+
+  @override
+  String get devtoolsToolTimestamp => 'Timestamp';
+
+  @override
+  String get devtoolsToolColor => 'Color';
+
+  @override
+  String get devtoolsToolWordCount => 'Word count';
+
+  @override
+  String get devtoolsToolPassword => 'Password';
+
+  @override
+  String get devtoolsToolRegex => 'Regex';
+
+  @override
+  String get devtoolsToolQr => 'QR code';
+
+  @override
+  String get devtoolsTimestampHint => 'Unix timestamp or ISO 8601 time';
+
+  @override
+  String get devtoolsTimestampUnixSeconds => 'Unix seconds';
+
+  @override
+  String get devtoolsTimestampUnixMillis => 'Unix milliseconds';
+
+  @override
+  String get devtoolsTimestampIsoUtc => 'ISO 8601 (UTC)';
+
+  @override
+  String get devtoolsTimestampIsoLocal => 'Local time';
+
+  @override
+  String get devtoolsColorHint => '#RGB, #RRGGBB or rgb(r, g, b)';
+
+  @override
+  String get devtoolsColorHex => 'HEX';
+
+  @override
+  String get devtoolsColorRgb => 'RGB';
+
+  @override
+  String get devtoolsColorHsl => 'HSL';
+
+  @override
+  String get devtoolsPasswordLength => 'Length';
+
+  @override
+  String get devtoolsPasswordUpper => 'Uppercase';
+
+  @override
+  String get devtoolsPasswordLower => 'Lowercase';
+
+  @override
+  String get devtoolsPasswordDigits => 'Digits';
+
+  @override
+  String get devtoolsPasswordSymbols => 'Symbols';
+
+  @override
+  String get devtoolsPasswordGenerate => 'Generate';
+
+  @override
+  String get devtoolsRegexPattern => 'Pattern';
+
+  @override
+  String get devtoolsRegexTestText => 'Text to test';
+
+  @override
+  String get devtoolsRegexCaseSensitive => 'Case sensitive';
+
+  @override
+  String get devtoolsRegexMultiLine => 'Multi-line';
+
+  @override
+  String get devtoolsRegexDotAll => 'Dot matches newline';
+
+  @override
+  String get devtoolsRegexUnicode => 'Unicode';
+
+  @override
+  String devtoolsRegexMatchCount(int count) {
+    return '$count matches';
+  }
+
+  @override
+  String get devtoolsRegexNoMatches => 'No matches';
+
+  @override
+  String get devtoolsStatsCharacters => 'Characters';
+
+  @override
+  String get devtoolsStatsNoWhitespace => 'Characters (no spaces)';
+
+  @override
+  String get devtoolsStatsWords => 'Words';
+
+  @override
+  String get devtoolsStatsLines => 'Lines';
+
+  @override
+  String get devtoolsStatsBytes => 'Bytes (UTF-8)';
+
+  @override
+  String get devtoolsQrHint => 'Scan with a phone camera to open';
+
+  @override
+  String get devtoolsQrTooLong => 'Too long for a QR code — shorten the text';
+
+  @override
+  String get devtoolsRegexTimedOut =>
+      'The pattern took too long — try a simpler one';
+
+  @override
+  String devtoolsRegexTruncated(int kept, int total) {
+    return 'Only the first $kept of $total matches are kept — the copy button carries exactly these';
+  }
+
+  @override
+  String get devtoolsCopyFailed => 'Copy failed';
+
+  @override
+  String get devtoolsOutputTruncated =>
+      'Output truncated for display — copy for the full text';
+
+  @override
+  String get devtoolsErrorNotBase64 => 'Not valid Base64';
+
+  @override
+  String get devtoolsErrorBadUrlEncoding => 'Not valid URL encoding';
+
+  @override
+  String get devtoolsErrorNotJson => 'Not valid JSON';
+
+  @override
+  String get devtoolsErrorJsonTooComplex =>
+      'Valid JSON, but nested too deeply for this tool';
+
+  @override
+  String get devtoolsErrorBadPattern => 'Invalid regular expression';
+
+  @override
+  String get devtoolsErrorPasswordOptions =>
+      'These options cannot produce a password';
+
+  @override
+  String get devtoolsErrorTimestamp => 'Not a recognizable timestamp';
+
+  @override
+  String get devtoolsErrorColor => 'Not a recognizable colour';
+
+  @override
+  String get back => 'Back';
+
+  @override
+  String get devtoolsQrSaved => 'QR code saved';
+
+  @override
+  String get devtoolsQrSaveFailed => 'Could not save the QR code';
+
+  @override
   String get settingsBubbles => 'Message bubbles';
 
   @override

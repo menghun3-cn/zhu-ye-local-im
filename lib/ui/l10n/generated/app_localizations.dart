@@ -2275,6 +2275,414 @@ abstract class AppLocalizations {
   /// **'View details'**
   String get myViewDetails;
 
+  /// No description provided for @myCardDevTools.
+  ///
+  /// In en, this message translates to:
+  /// **'Developer toolbox'**
+  String get myCardDevTools;
+
+  /// No description provided for @myCardDevToolsSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Codecs, hashes, timestamps and other utilities'**
+  String get myCardDevToolsSummary;
+
+  /// No description provided for @devtoolsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Developer toolbox'**
+  String get devtoolsTitle;
+
+  /// No description provided for @devtoolsInput.
+  ///
+  /// In en, this message translates to:
+  /// **'Input'**
+  String get devtoolsInput;
+
+  /// No description provided for @devtoolsOutput.
+  ///
+  /// In en, this message translates to:
+  /// **'Output'**
+  String get devtoolsOutput;
+
+  /// No description provided for @devtoolsOutputEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Output appears here'**
+  String get devtoolsOutputEmpty;
+
+  /// No description provided for @devtoolsCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get devtoolsCopied;
+
+  /// No description provided for @devtoolsEncode.
+  ///
+  /// In en, this message translates to:
+  /// **'Encode'**
+  String get devtoolsEncode;
+
+  /// No description provided for @devtoolsDecode.
+  ///
+  /// In en, this message translates to:
+  /// **'Decode'**
+  String get devtoolsDecode;
+
+  /// No description provided for @devtoolsFormat.
+  ///
+  /// In en, this message translates to:
+  /// **'Format'**
+  String get devtoolsFormat;
+
+  /// No description provided for @devtoolsMinify.
+  ///
+  /// In en, this message translates to:
+  /// **'Minify'**
+  String get devtoolsMinify;
+
+  /// No description provided for @devtoolsGenerate.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate'**
+  String get devtoolsGenerate;
+
+  /// No description provided for @devtoolsToolBase64.
+  ///
+  /// In en, this message translates to:
+  /// **'Base64'**
+  String get devtoolsToolBase64;
+
+  /// No description provided for @devtoolsToolUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'URL codec'**
+  String get devtoolsToolUrl;
+
+  /// No description provided for @devtoolsToolJson.
+  ///
+  /// In en, this message translates to:
+  /// **'JSON'**
+  String get devtoolsToolJson;
+
+  /// No description provided for @devtoolsToolHash.
+  ///
+  /// In en, this message translates to:
+  /// **'Hash'**
+  String get devtoolsToolHash;
+
+  /// No description provided for @devtoolsToolUuid.
+  ///
+  /// In en, this message translates to:
+  /// **'UUID'**
+  String get devtoolsToolUuid;
+
+  /// No description provided for @devtoolsToolTimestamp.
+  ///
+  /// In en, this message translates to:
+  /// **'Timestamp'**
+  String get devtoolsToolTimestamp;
+
+  /// No description provided for @devtoolsToolColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Color'**
+  String get devtoolsToolColor;
+
+  /// No description provided for @devtoolsToolWordCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Word count'**
+  String get devtoolsToolWordCount;
+
+  /// No description provided for @devtoolsToolPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Password'**
+  String get devtoolsToolPassword;
+
+  /// No description provided for @devtoolsToolRegex.
+  ///
+  /// In en, this message translates to:
+  /// **'Regex'**
+  String get devtoolsToolRegex;
+
+  /// No description provided for @devtoolsToolQr.
+  ///
+  /// In en, this message translates to:
+  /// **'QR code'**
+  String get devtoolsToolQr;
+
+  /// No description provided for @devtoolsTimestampHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Unix timestamp or ISO 8601 time'**
+  String get devtoolsTimestampHint;
+
+  /// No description provided for @devtoolsTimestampUnixSeconds.
+  ///
+  /// In en, this message translates to:
+  /// **'Unix seconds'**
+  String get devtoolsTimestampUnixSeconds;
+
+  /// No description provided for @devtoolsTimestampUnixMillis.
+  ///
+  /// In en, this message translates to:
+  /// **'Unix milliseconds'**
+  String get devtoolsTimestampUnixMillis;
+
+  /// No description provided for @devtoolsTimestampIsoUtc.
+  ///
+  /// In en, this message translates to:
+  /// **'ISO 8601 (UTC)'**
+  String get devtoolsTimestampIsoUtc;
+
+  /// No description provided for @devtoolsTimestampIsoLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Local time'**
+  String get devtoolsTimestampIsoLocal;
+
+  /// No description provided for @devtoolsColorHint.
+  ///
+  /// In en, this message translates to:
+  /// **'#RGB, #RRGGBB or rgb(r, g, b)'**
+  String get devtoolsColorHint;
+
+  /// No description provided for @devtoolsColorHex.
+  ///
+  /// In en, this message translates to:
+  /// **'HEX'**
+  String get devtoolsColorHex;
+
+  /// No description provided for @devtoolsColorRgb.
+  ///
+  /// In en, this message translates to:
+  /// **'RGB'**
+  String get devtoolsColorRgb;
+
+  /// No description provided for @devtoolsColorHsl.
+  ///
+  /// In en, this message translates to:
+  /// **'HSL'**
+  String get devtoolsColorHsl;
+
+  /// No description provided for @devtoolsPasswordLength.
+  ///
+  /// In en, this message translates to:
+  /// **'Length'**
+  String get devtoolsPasswordLength;
+
+  /// No description provided for @devtoolsPasswordUpper.
+  ///
+  /// In en, this message translates to:
+  /// **'Uppercase'**
+  String get devtoolsPasswordUpper;
+
+  /// No description provided for @devtoolsPasswordLower.
+  ///
+  /// In en, this message translates to:
+  /// **'Lowercase'**
+  String get devtoolsPasswordLower;
+
+  /// No description provided for @devtoolsPasswordDigits.
+  ///
+  /// In en, this message translates to:
+  /// **'Digits'**
+  String get devtoolsPasswordDigits;
+
+  /// No description provided for @devtoolsPasswordSymbols.
+  ///
+  /// In en, this message translates to:
+  /// **'Symbols'**
+  String get devtoolsPasswordSymbols;
+
+  /// No description provided for @devtoolsPasswordGenerate.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate'**
+  String get devtoolsPasswordGenerate;
+
+  /// No description provided for @devtoolsRegexPattern.
+  ///
+  /// In en, this message translates to:
+  /// **'Pattern'**
+  String get devtoolsRegexPattern;
+
+  /// No description provided for @devtoolsRegexTestText.
+  ///
+  /// In en, this message translates to:
+  /// **'Text to test'**
+  String get devtoolsRegexTestText;
+
+  /// No description provided for @devtoolsRegexCaseSensitive.
+  ///
+  /// In en, this message translates to:
+  /// **'Case sensitive'**
+  String get devtoolsRegexCaseSensitive;
+
+  /// No description provided for @devtoolsRegexMultiLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Multi-line'**
+  String get devtoolsRegexMultiLine;
+
+  /// No description provided for @devtoolsRegexDotAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Dot matches newline'**
+  String get devtoolsRegexDotAll;
+
+  /// No description provided for @devtoolsRegexUnicode.
+  ///
+  /// In en, this message translates to:
+  /// **'Unicode'**
+  String get devtoolsRegexUnicode;
+
+  /// No description provided for @devtoolsRegexMatchCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} matches'**
+  String devtoolsRegexMatchCount(int count);
+
+  /// No description provided for @devtoolsRegexNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No matches'**
+  String get devtoolsRegexNoMatches;
+
+  /// No description provided for @devtoolsStatsCharacters.
+  ///
+  /// In en, this message translates to:
+  /// **'Characters'**
+  String get devtoolsStatsCharacters;
+
+  /// No description provided for @devtoolsStatsNoWhitespace.
+  ///
+  /// In en, this message translates to:
+  /// **'Characters (no spaces)'**
+  String get devtoolsStatsNoWhitespace;
+
+  /// No description provided for @devtoolsStatsWords.
+  ///
+  /// In en, this message translates to:
+  /// **'Words'**
+  String get devtoolsStatsWords;
+
+  /// No description provided for @devtoolsStatsLines.
+  ///
+  /// In en, this message translates to:
+  /// **'Lines'**
+  String get devtoolsStatsLines;
+
+  /// No description provided for @devtoolsStatsBytes.
+  ///
+  /// In en, this message translates to:
+  /// **'Bytes (UTF-8)'**
+  String get devtoolsStatsBytes;
+
+  /// No description provided for @devtoolsQrHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan with a phone camera to open'**
+  String get devtoolsQrHint;
+
+  /// No description provided for @devtoolsQrTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'Too long for a QR code — shorten the text'**
+  String get devtoolsQrTooLong;
+
+  /// No description provided for @devtoolsRegexTimedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'The pattern took too long — try a simpler one'**
+  String get devtoolsRegexTimedOut;
+
+  /// No description provided for @devtoolsRegexTruncated.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the first {kept} of {total} matches are kept — the copy button carries exactly these'**
+  String devtoolsRegexTruncated(int kept, int total);
+
+  /// No description provided for @devtoolsCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy failed'**
+  String get devtoolsCopyFailed;
+
+  /// No description provided for @devtoolsOutputTruncated.
+  ///
+  /// In en, this message translates to:
+  /// **'Output truncated for display — copy for the full text'**
+  String get devtoolsOutputTruncated;
+
+  /// No description provided for @devtoolsErrorNotBase64.
+  ///
+  /// In en, this message translates to:
+  /// **'Not valid Base64'**
+  String get devtoolsErrorNotBase64;
+
+  /// No description provided for @devtoolsErrorBadUrlEncoding.
+  ///
+  /// In en, this message translates to:
+  /// **'Not valid URL encoding'**
+  String get devtoolsErrorBadUrlEncoding;
+
+  /// No description provided for @devtoolsErrorNotJson.
+  ///
+  /// In en, this message translates to:
+  /// **'Not valid JSON'**
+  String get devtoolsErrorNotJson;
+
+  /// No description provided for @devtoolsErrorJsonTooComplex.
+  ///
+  /// In en, this message translates to:
+  /// **'Valid JSON, but nested too deeply for this tool'**
+  String get devtoolsErrorJsonTooComplex;
+
+  /// No description provided for @devtoolsErrorBadPattern.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid regular expression'**
+  String get devtoolsErrorBadPattern;
+
+  /// No description provided for @devtoolsErrorPasswordOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'These options cannot produce a password'**
+  String get devtoolsErrorPasswordOptions;
+
+  /// No description provided for @devtoolsErrorTimestamp.
+  ///
+  /// In en, this message translates to:
+  /// **'Not a recognizable timestamp'**
+  String get devtoolsErrorTimestamp;
+
+  /// No description provided for @devtoolsErrorColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Not a recognizable colour'**
+  String get devtoolsErrorColor;
+
+  /// No description provided for @back.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get back;
+
+  /// No description provided for @devtoolsQrSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'QR code saved'**
+  String get devtoolsQrSaved;
+
+  /// No description provided for @devtoolsQrSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the QR code'**
+  String get devtoolsQrSaveFailed;
+
   /// No description provided for @settingsBubbles.
   ///
   /// In en, this message translates to:

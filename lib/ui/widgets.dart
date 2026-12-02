@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'l10n/generated/app_localizations.dart';
 import 'wechat/theme.dart';
 
 /// The small pieces the surfaces share.
@@ -42,7 +43,7 @@ class SubPageHeader extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.arrow_back),
             onPressed: onBack,
-            tooltip: 'Back',
+            tooltip: AppLocalizations.of(context).back,
           ),
           const SizedBox(width: 8),
           Text(

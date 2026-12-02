@@ -1252,6 +1252,214 @@ class AppLocalizationsZh extends AppLocalizations {
   String get myViewDetails => '查看详情';
 
   @override
+  String get myCardDevTools => '开发者工具箱';
+
+  @override
+  String get myCardDevToolsSummary => '编解码、哈希、时间戳等实用工具';
+
+  @override
+  String get devtoolsTitle => '开发者工具箱';
+
+  @override
+  String get devtoolsInput => '输入';
+
+  @override
+  String get devtoolsOutput => '输出';
+
+  @override
+  String get devtoolsOutputEmpty => '输出会显示在这里';
+
+  @override
+  String get devtoolsCopied => '已复制';
+
+  @override
+  String get devtoolsEncode => '编码';
+
+  @override
+  String get devtoolsDecode => '解码';
+
+  @override
+  String get devtoolsFormat => '格式化';
+
+  @override
+  String get devtoolsMinify => '压缩';
+
+  @override
+  String get devtoolsGenerate => '生成';
+
+  @override
+  String get devtoolsToolBase64 => 'Base64';
+
+  @override
+  String get devtoolsToolUrl => 'URL 编解码';
+
+  @override
+  String get devtoolsToolJson => 'JSON';
+
+  @override
+  String get devtoolsToolHash => '哈希计算';
+
+  @override
+  String get devtoolsToolUuid => 'UUID';
+
+  @override
+  String get devtoolsToolTimestamp => '时间戳';
+
+  @override
+  String get devtoolsToolColor => '颜色转换';
+
+  @override
+  String get devtoolsToolWordCount => '字数统计';
+
+  @override
+  String get devtoolsToolPassword => '密码生成器';
+
+  @override
+  String get devtoolsToolRegex => '正则表达式';
+
+  @override
+  String get devtoolsToolQr => '二维码';
+
+  @override
+  String get devtoolsTimestampHint => 'Unix 时间戳或 ISO 8601 时间';
+
+  @override
+  String get devtoolsTimestampUnixSeconds => 'Unix 秒';
+
+  @override
+  String get devtoolsTimestampUnixMillis => 'Unix 毫秒';
+
+  @override
+  String get devtoolsTimestampIsoUtc => 'ISO 8601（UTC）';
+
+  @override
+  String get devtoolsTimestampIsoLocal => '本地时间';
+
+  @override
+  String get devtoolsColorHint => '#RGB、#RRGGBB 或 rgb(r, g, b)';
+
+  @override
+  String get devtoolsColorHex => 'HEX';
+
+  @override
+  String get devtoolsColorRgb => 'RGB';
+
+  @override
+  String get devtoolsColorHsl => 'HSL';
+
+  @override
+  String get devtoolsPasswordLength => '长度';
+
+  @override
+  String get devtoolsPasswordUpper => '大写字母';
+
+  @override
+  String get devtoolsPasswordLower => '小写字母';
+
+  @override
+  String get devtoolsPasswordDigits => '数字';
+
+  @override
+  String get devtoolsPasswordSymbols => '符号';
+
+  @override
+  String get devtoolsPasswordGenerate => '生成';
+
+  @override
+  String get devtoolsRegexPattern => '正则表达式';
+
+  @override
+  String get devtoolsRegexTestText => '测试文本';
+
+  @override
+  String get devtoolsRegexCaseSensitive => '区分大小写';
+
+  @override
+  String get devtoolsRegexMultiLine => '多行';
+
+  @override
+  String get devtoolsRegexDotAll => '点号匹配换行';
+
+  @override
+  String get devtoolsRegexUnicode => 'Unicode';
+
+  @override
+  String devtoolsRegexMatchCount(int count) {
+    return '$count 个匹配';
+  }
+
+  @override
+  String get devtoolsRegexNoMatches => '无匹配';
+
+  @override
+  String get devtoolsStatsCharacters => '字符数';
+
+  @override
+  String get devtoolsStatsNoWhitespace => '字符数（不含空白）';
+
+  @override
+  String get devtoolsStatsWords => '单词数';
+
+  @override
+  String get devtoolsStatsLines => '行数';
+
+  @override
+  String get devtoolsStatsBytes => '字节数（UTF-8）';
+
+  @override
+  String get devtoolsQrHint => '用手机相机扫码打开';
+
+  @override
+  String get devtoolsQrTooLong => '内容过长，无法生成二维码——请缩短文本';
+
+  @override
+  String get devtoolsRegexTimedOut => '表达式耗时过长——请换一个更简单的';
+
+  @override
+  String devtoolsRegexTruncated(int kept, int total) {
+    return '共 $total 条匹配，仅保留前 $kept 条——复制按钮复制的正是这些';
+  }
+
+  @override
+  String get devtoolsCopyFailed => '复制失败';
+
+  @override
+  String get devtoolsOutputTruncated => '输出过长仅显示开头部分，完整内容请复制';
+
+  @override
+  String get devtoolsErrorNotBase64 => '不是合法的 Base64';
+
+  @override
+  String get devtoolsErrorBadUrlEncoding => 'URL 编码无效';
+
+  @override
+  String get devtoolsErrorNotJson => '不是合法的 JSON';
+
+  @override
+  String get devtoolsErrorJsonTooComplex => 'JSON 格式有效，但嵌套深度超出本工具可处理的范围';
+
+  @override
+  String get devtoolsErrorBadPattern => '正则表达式无效';
+
+  @override
+  String get devtoolsErrorPasswordOptions => '当前选项无法生成密码';
+
+  @override
+  String get devtoolsErrorTimestamp => '无法识别的时间戳';
+
+  @override
+  String get devtoolsErrorColor => '无法识别的颜色';
+
+  @override
+  String get back => '返回';
+
+  @override
+  String get devtoolsQrSaved => '二维码已保存';
+
+  @override
+  String get devtoolsQrSaveFailed => '无法保存二维码';
+
+  @override
   String get settingsBubbles => '消息气泡';
 
   @override

@@ -1,0 +1,8 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record with the project's
+# translation-pairing verifier:
+#   git hash-object 2026-12-01-developer-toolbox.md
+#   git hash-object 2026-12-01-developer-toolbox.zh.md
+2026-12-01-developer-toolbox.md: 18bfd115fd959b5ae4d9097d9381c255b4ebd327
+2026-12-01-developer-toolbox.zh.md: 282de39ff38dcdfba5eea4f6646ff799f73c08ed

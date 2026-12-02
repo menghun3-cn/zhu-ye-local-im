@@ -1109,6 +1109,13 @@ class WeChat {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: colors.surfaceSunken,
+        // Without an explicit selected colour a FilterChip keeps its
+        // unselected background — selected and unselected end up identical
+        // (1.00:1), so the state is invisible. brandSoft is the soft brand
+        // tint meant for exactly this: tinted enough to read as "on" in both
+        // themes while bubbleText stays readable on it.
+        selectedColor: colors.brandSoft,
+        checkmarkColor: colors.brandStrong,
         surfaceTintColor: Colors.transparent,
         side: BorderSide(color: colors.divider),
         elevation: 0,
