@@ -65,4 +65,42 @@ void main() {
       expect(explorerArgument(folder!), r'C:\Users\me\Downloads\LocalTransfer');
     });
   });
+
+  // On Windows the file itself is selected, not just its folder shown: the
+  // argument is `/select,` with the same slash conversion applied to the path
+  // — and applied *before* the prefix, because `explorerArgument` on the whole
+  // token would read the switch's own `/` as a path separator to convert.
+  group('explorerSelectArgument', () {
+    test('selects the file, with the path spelled for Explorer', () {
+      expect(
+        explorerSelectArgument(
+          [
+            'C:/Users/me/Downloads/LocalTransfer',
+            'report.bin',
+          ].join(Platform.pathSeparator),
+        ),
+        r'/select,C:\Users\me\Downloads\LocalTransfer\report.bin',
+      );
+    });
+
+    test('a path with a space stays inside the one token', () {
+      // `/select,` and its argument are a single argument, so a space in the
+      // path is quoting's problem to wrap whole — the pairing the earlier
+      // decision feared losing is never two arguments to begin with.
+      expect(
+        explorerSelectArgument(r'C:\Users\me\My Documents\a b.png'),
+        r'/select,C:\Users\me\My Documents\a b.png',
+      );
+    });
+
+    test('the switch itself is never slash-converted', () {
+      // `explorerArgument` on the whole token would turn `/select,` into
+      // `\select,` — a switch Explorer was never sent.
+      expect(explorerSelectArgument(r'D:\inbox\f.bin'), startsWith('/select,'));
+      expect(
+        explorerSelectArgument(r'D:\inbox\f.bin'),
+        isNot(contains(r'\select,')),
+      );
+    });
+  });
 }
