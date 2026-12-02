@@ -4,5 +4,5 @@
 # translation-pairing verifier:
 #   git hash-object 2026-10-10-a-folder-spelled-with-the-wrong-slash-opened-documents.md
 #   git hash-object 2026-10-10-a-folder-spelled-with-the-wrong-slash-opened-documents.zh.md
-2026-10-10-a-folder-spelled-with-the-wrong-slash-opened-documents.md: e07b2f456646f2132a1165eabae9741f21992fe5
-2026-10-10-a-folder-spelled-with-the-wrong-slash-opened-documents.zh.md: bd97e20569898b3d315abbbe856feb0c17facf2f
+2026-10-10-a-folder-spelled-with-the-wrong-slash-opened-documents.md: d809c2c7ac6fc82251959b493b7029c115a46b36
+2026-10-10-a-folder-spelled-with-the-wrong-slash-opened-documents.zh.md: 30f5f3f11f2b94e545d4a0b955272e952cc6c8f1

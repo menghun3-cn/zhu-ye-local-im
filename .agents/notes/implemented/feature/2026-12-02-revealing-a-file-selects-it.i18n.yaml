@@ -1,0 +1,8 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record with the project's
+# translation-pairing verifier:
+#   git hash-object 2026-12-02-revealing-a-file-selects-it.md
+#   git hash-object 2026-12-02-revealing-a-file-selects-it.zh.md
+2026-12-02-revealing-a-file-selects-it.md: 670f940bc6d3f79d39eba45922ff0d160a2c39c4
+2026-12-02-revealing-a-file-selects-it.zh.md: 61a43f5eac00394aaff6ba51cca37ee8d184e0f6

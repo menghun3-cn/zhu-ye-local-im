@@ -2,6 +2,10 @@
 
 Status: implemented
 
+部分被 [revealing a file selects it](2026-12-02-revealing-a-file-selects-it.zh.md) 取代：
+Windows 上现在选中的是文件本身，而不只是打开它的目录。下文「打开目录而非文件」的
+决定与 `/select,` 的否决已成为历史；其余内容没有变化，仍然有效。
+
 ## Problem
 
 两个要求，都关于「东西过线之后」的那一段时间。

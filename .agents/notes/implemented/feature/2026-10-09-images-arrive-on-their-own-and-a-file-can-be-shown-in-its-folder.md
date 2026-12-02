@@ -2,6 +2,11 @@
 
 Status: implemented
 
+Partially superseded by [revealing a file selects it](2026-12-02-revealing-a-file-selects-it.md):
+on Windows the file itself is now selected rather than its folder merely
+opened. The "folder, not file" decision and the `/select,` rejection below
+are historical; everything else here is unchanged and still current.
+
 ## Problem
 
 Two requests, both about the moment after something has crossed the wire.

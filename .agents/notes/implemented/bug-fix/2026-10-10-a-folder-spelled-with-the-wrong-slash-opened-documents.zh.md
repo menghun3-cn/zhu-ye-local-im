@@ -4,6 +4,11 @@
 
 [English](2026-10-10-a-folder-spelled-with-the-wrong-slash-opened-documents.md) | 中文
 
+部分被 [revealing a file selects it](../feature/2026-12-02-revealing-a-file-selects-it.zh.md) 取代：
+下文记录的 `/select,` 否决不再成立——开关与参数是同一个 token，引号会把这一对
+整体包起来。斜杠转换本身（`explorerArgument`）没有变化，仍然守护每一个交给
+Explorer 的参数，包括 `/select,` 里面的路径。
+
 ## Problem
 
 收到一个文件，右键选 **打开所在目录**，Explorer 打开的却不是那个文件所在的目录——而且不是报错：它打开的是用户的「文档」。一个全部职责就是回答「这东西跑哪儿去了」的动作，回答的是别处，并且一声不吭。
