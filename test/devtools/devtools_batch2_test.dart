@@ -287,6 +287,54 @@ void main() {
           url: 'http://127.0.0.1:${server.port}/',
         );
         expect(result.body, 'héllo');
+        expect(result.charsetHonored, isTrue);
+      } finally {
+        await subscription.cancel();
+        await server.close(force: true);
+      }
+    });
+
+    test('an undecodable charset falls back and admits it', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final subscription = server.listen((request) {
+        request.response
+          ..statusCode = 200
+          ..headers.contentType = ContentType('text', 'plain', charset: 'gbk')
+          ..add([0xC4, 0xE3, 0xBA, 0xC3]) // "你好" in GBK
+          ..close();
+      });
+      try {
+        final result = await httpRequest(
+          method: 'GET',
+          url: 'http://127.0.0.1:${server.port}/',
+        );
+        // The bytes are not valid UTF-8 — the body is mojibake, and
+        // charsetHonored=false is what lets the UI say so.
+        expect(result.charsetHonored, isFalse);
+        expect(result.body, isNot('你好'));
+      } finally {
+        await subscription.cancel();
+        await server.close(force: true);
+      }
+    });
+
+    test('cancel aborts an in-flight request', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      // Accept the connection but never answer — only a cancel (or the
+      // 30 s timeout) ends this exchange.
+      final subscription = server.listen((request) {});
+      try {
+        final token = HttpCancelToken();
+        final pending = httpRequest(
+          method: 'GET',
+          url: 'http://127.0.0.1:${server.port}/',
+          timeout: const Duration(seconds: 30),
+          cancel: token,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        token.cancel();
+        await expectLater(pending, throwsA(anything));
+        expect(token.isCancelled, isTrue);
       } finally {
         await subscription.cancel();
         await server.close(force: true);

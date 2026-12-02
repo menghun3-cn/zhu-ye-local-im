@@ -474,7 +474,10 @@
   "devtoolsHttpSending": "发送中…",
   "devtoolsHttpTruncated": "响应超过 5 MB，已截断",
   "devtoolsHttpHeadersTruncated": "响应头过多，仅显示前面部分",
+  "devtoolsHttpCharsetFallback": "响应声明了本工具无法解码的字符集，正文按 UTF-8 显示，字符可能显示异常",
   "devtoolsHttpResponse": "响应",
+  "devtoolsHttpCancel": "取消",
+  "devtoolsCopyAll": "复制全部",
 
   "settingsBubbles": "消息气泡",
   "bubbleSkinMine": "我发出的气泡",

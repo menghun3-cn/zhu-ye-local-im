@@ -2809,11 +2809,29 @@ abstract class AppLocalizations {
   /// **'response headers truncated — only the first are shown'**
   String get devtoolsHttpHeadersTruncated;
 
+  /// No description provided for @devtoolsHttpCharsetFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'response declared a charset this tool cannot decode — body shown as UTF-8, characters may look wrong'**
+  String get devtoolsHttpCharsetFallback;
+
   /// No description provided for @devtoolsHttpResponse.
   ///
   /// In en, this message translates to:
   /// **'Response'**
   String get devtoolsHttpResponse;
+
+  /// No description provided for @devtoolsHttpCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get devtoolsHttpCancel;
+
+  /// No description provided for @devtoolsCopyAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy all'**
+  String get devtoolsCopyAll;
 
   /// No description provided for @settingsBubbles.
   ///

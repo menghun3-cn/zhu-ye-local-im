@@ -179,8 +179,7 @@ class DevToolOutput extends StatelessWidget {
                 if (hasText)
                   IconButton(
                     icon: const Icon(Icons.copy_outlined, size: 18),
-                    tooltip: l10n.copySelection,
-                    visualDensity: VisualDensity.compact,
+                    tooltip: l10n.devtoolsCopyAll,
                     onPressed: () => copyDevToolText(context, text),
                   ),
               ],

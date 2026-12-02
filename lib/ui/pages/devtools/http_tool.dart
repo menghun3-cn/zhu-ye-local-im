@@ -31,11 +31,13 @@ class _HttpToolState extends State<HttpTool> {
   final _bodyController = TextEditingController();
   String _method = 'GET';
   bool _sending = false;
+  HttpCancelToken? _cancelToken;
   HttpToolResult? _result;
   String? _error;
 
   @override
   void dispose() {
+    _cancelToken?.cancel();
     _urlController.dispose();
     _headersController.dispose();
     _bodyController.dispose();
@@ -59,8 +61,10 @@ class _HttpToolState extends State<HttpTool> {
   }
 
   Future<void> _send() async {
+    final token = HttpCancelToken();
     setState(() {
       _sending = true;
+      _cancelToken = token;
       _error = null;
     });
     try {
@@ -69,11 +73,15 @@ class _HttpToolState extends State<HttpTool> {
         url: _urlController.text,
         headers: _parseHeaders(),
         body: _bodyController.text.isEmpty ? null : _bodyController.text,
+        cancel: token,
       );
       if (!mounted) return;
       setState(() => _result = result);
     } on Object catch (e) {
       if (!mounted) return;
+      // A cancelled exchange surfaces as a transport error; it is not a
+      // failure worth an error line — the user asked for it.
+      if (token.isCancelled) return;
       setState(() {
         _result = null;
         // Socket errors are platform strings with no localization; the
@@ -83,7 +91,12 @@ class _HttpToolState extends State<HttpTool> {
             .devtoolsErrorHttpFailed(e.toString());
       });
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _cancelToken = null;
+        });
+      }
     }
   }
 
@@ -95,11 +108,12 @@ class _HttpToolState extends State<HttpTool> {
     return ListView(
       padding: WeChat.pagePadding,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 140,
+        // Below ~400 px the method dropdown and the URL field cannot share
+        // a row without starving the URL of width, so they stack instead.
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final methodField = SizedBox(
+              width: constraints.maxWidth < 400 ? double.infinity : 140,
               child: DropdownButtonFormField<String>(
                 initialValue: _method,
                 decoration: const InputDecoration(isDense: true),
@@ -111,18 +125,29 @@ class _HttpToolState extends State<HttpTool> {
                   if (value != null) setState(() => _method = value);
                 },
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: DevToolInput(
-                label: l10n.devtoolsHttpUrl,
-                controller: _urlController,
-                hint: 'https://example.com/api',
-                minLines: 1,
-                maxLines: 2,
-              ),
-            ),
-          ],
+            );
+            final urlField = DevToolInput(
+              label: l10n.devtoolsHttpUrl,
+              controller: _urlController,
+              hint: 'https://example.com/api',
+              minLines: 1,
+              maxLines: 2,
+            );
+            if (constraints.maxWidth < 400) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [methodField, const SizedBox(height: 12), urlField],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                methodField,
+                const SizedBox(width: 12),
+                Expanded(child: urlField),
+              ],
+            );
+          },
         ),
         const SizedBox(height: WeChat.sectionGap),
         DevToolInput(
@@ -141,16 +166,12 @@ class _HttpToolState extends State<HttpTool> {
         ),
         const SizedBox(height: WeChat.sectionGap),
         FilledButton.tonalIcon(
-          onPressed: _sending ? null : _send,
+          onPressed: _sending ? _cancelToken?.cancel : _send,
           icon: _sending
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+              ? const Icon(Icons.close, size: 18)
               : const Icon(Icons.send_outlined, size: 18),
           label: Text(
-            _sending ? l10n.devtoolsHttpSending : l10n.devtoolsHttpSend,
+            _sending ? l10n.devtoolsHttpCancel : l10n.devtoolsHttpSend,
           ),
         ),
         if (_error != null) DevToolError(_error!),
@@ -162,22 +183,38 @@ class _HttpToolState extends State<HttpTool> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${result.statusCode} ${result.reasonPhrase} · '
-                    '${result.elapsed.inMilliseconds} ms · ${result.url}',
-                    style: TextStyle(
-                      fontSize: WeChat.fontSizeMeta,
-                      fontWeight: FontWeight.w600,
-                      color: result.statusCode >= 400
-                          ? colors.danger
-                          : colors.bubbleText,
-                    ),
+                  Row(
+                    children: [
+                      if (result.statusCode >= 400) ...[
+                        Icon(
+                          Icons.error_outline,
+                          size: 16,
+                          color: colors.danger,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Flexible(
+                        child: Text(
+                          '${result.statusCode} ${result.reasonPhrase} · '
+                          '${result.elapsed.inMilliseconds} ms · ${result.url}',
+                          style: TextStyle(
+                            fontSize: WeChat.fontSizeMeta,
+                            fontWeight: FontWeight.w600,
+                            color: result.statusCode >= 400
+                                ? colors.danger
+                                : colors.bubbleText,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   for (final header in result.headers)
                     FactLine(header.name, header.values.join(', ')),
                   if (result.headersTruncated)
                     HintText(l10n.devtoolsHttpHeadersTruncated),
+                  if (!result.charsetHonored)
+                    HintText(l10n.devtoolsHttpCharsetFallback),
                 ],
               ),
             ),

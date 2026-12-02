@@ -1525,7 +1525,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devtoolsHttpHeadersTruncated => '响应头过多，仅显示前面部分';
 
   @override
+  String get devtoolsHttpCharsetFallback =>
+      '响应声明了本工具无法解码的字符集，正文按 UTF-8 显示，字符可能显示异常';
+
+  @override
   String get devtoolsHttpResponse => '响应';
+
+  @override
+  String get devtoolsHttpCancel => '取消';
+
+  @override
+  String get devtoolsCopyAll => '复制全部';
 
   @override
   String get settingsBubbles => '消息气泡';

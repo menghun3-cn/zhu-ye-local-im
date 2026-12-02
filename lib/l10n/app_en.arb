@@ -660,7 +660,10 @@
   "devtoolsHttpSending": "Sending…",
   "devtoolsHttpTruncated": "response truncated at 5 MB",
   "devtoolsHttpHeadersTruncated": "response headers truncated — only the first are shown",
+  "devtoolsHttpCharsetFallback": "response declared a charset this tool cannot decode — body shown as UTF-8, characters may look wrong",
   "devtoolsHttpResponse": "Response",
+  "devtoolsHttpCancel": "Cancel",
+  "devtoolsCopyAll": "Copy all",
 
   "settingsBubbles": "Message bubbles",
   "bubbleSkinMine": "Bubbles I send",

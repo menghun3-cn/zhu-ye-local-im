@@ -51,8 +51,7 @@ class _WordCountToolState extends State<WordCountTool> {
                   alignment: Alignment.centerRight,
                   child: IconButton(
                     icon: const Icon(Icons.copy_outlined, size: 18),
-                    tooltip: l10n.copySelection,
-                    visualDensity: VisualDensity.compact,
+                    tooltip: l10n.devtoolsCopyAll,
                     onPressed: () => copyDevToolText(context, _statsText(l10n)),
                   ),
                 ),
@@ -393,8 +392,7 @@ class _DiffToolState extends State<DiffTool> {
                     alignment: Alignment.centerRight,
                     child: IconButton(
                       icon: const Icon(Icons.copy_outlined, size: 18),
-                      tooltip: l10n.copySelection,
-                      visualDensity: VisualDensity.compact,
+                      tooltip: l10n.devtoolsCopyAll,
                       onPressed: () => copyDevToolText(
                         context,
                         diff.map(_diffPlainText).join('\n'),

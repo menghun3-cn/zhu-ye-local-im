@@ -176,8 +176,7 @@ class _TimestampToolState extends State<TimestampTool> {
                     alignment: Alignment.centerRight,
                     child: IconButton(
                       icon: const Icon(Icons.copy_outlined, size: 18),
-                      tooltip: l10n.copySelection,
-                      visualDensity: VisualDensity.compact,
+                      tooltip: l10n.devtoolsCopyAll,
                       onPressed: () => copyDevToolText(
                         context,
                         _conversionText(l10n, conversion),
@@ -538,8 +537,7 @@ class _CronToolState extends State<CronTool> {
                       alignment: Alignment.centerRight,
                       child: IconButton(
                         icon: const Icon(Icons.copy_outlined, size: 18),
-                        tooltip: l10n.copySelection,
-                        visualDensity: VisualDensity.compact,
+                        tooltip: l10n.devtoolsCopyAll,
                         onPressed: () => copyDevToolText(
                           context,
                           runs

@@ -1602,7 +1602,17 @@ class AppLocalizationsEn extends AppLocalizations {
       'response headers truncated — only the first are shown';
 
   @override
+  String get devtoolsHttpCharsetFallback =>
+      'response declared a charset this tool cannot decode — body shown as UTF-8, characters may look wrong';
+
+  @override
   String get devtoolsHttpResponse => 'Response';
+
+  @override
+  String get devtoolsHttpCancel => 'Cancel';
+
+  @override
+  String get devtoolsCopyAll => 'Copy all';
 
   @override
   String get settingsBubbles => 'Message bubbles';

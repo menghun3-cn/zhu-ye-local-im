@@ -2,9 +2,10 @@
 ///
 /// One explicit, user-initiated request through `dart:io`'s [HttpClient] —
 /// the same client the app's own link-transfer server family already
-/// trusts. There is no proxy discovery, no cookie jar and no redirect
-/// policy beyond the client's defaults: a tester that quietly retried or
-/// replayed would be testing something other than what the user sent.
+/// trusts. There is no proxy discovery, no cookie jar and no retry: a
+/// tester that quietly retried or replayed would be testing something
+/// other than what the user sent. Redirects follow `HttpClient`'s
+/// semantics capped at [maxRedirects].
 library;
 
 import 'dart:async';
@@ -24,6 +25,29 @@ const int maxBodyBytes = 5 * 1024 * 1024;
 const int maxResponseHeaders = 100;
 const int maxHeaderValues = 20;
 
+/// How many redirects the client follows. `dart:io` defaults to five;
+/// pinning it keeps a redirect loop bounded by contract, not by accident.
+const int maxRedirects = 5;
+
+/// A cancellation handle for [httpRequest].
+///
+/// [cancel] force-closes the in-flight exchange's client, which surfaces
+/// as a transport error the caller recognises via [isCancelled] — the
+/// tester reports "cancelled", never a fabricated failure.
+class HttpCancelToken {
+  final _completer = Completer<void>();
+
+  /// Whether [cancel] has been called.
+  bool get isCancelled => _completer.isCompleted;
+
+  /// Aborts the exchange this token was handed to.
+  void cancel() {
+    if (!_completer.isCompleted) _completer.complete();
+  }
+
+  Future<void> get _cancelled => _completer.future;
+}
+
 /// What [httpRequest] returns: everything needed to judge a response.
 class HttpToolResult {
   /// Creates a result.
@@ -36,6 +60,7 @@ class HttpToolResult {
     required this.url,
     required this.bodyTruncated,
     required this.headersTruncated,
+    required this.charsetHonored,
   });
 
   /// The HTTP status code, e.g. 200.
@@ -66,6 +91,12 @@ class HttpToolResult {
   /// Whether the header list hit [maxResponseHeaders] (or a single header
   /// hit [maxHeaderValues]) and was cut short.
   final bool headersTruncated;
+
+  /// Whether the body was decoded under a charset `dart:convert` actually
+  /// honours. False means the declared charset (GBK, Shift_JIS, …) was
+  /// not decodable and the body fell back to UTF-8-with-replacement —
+  /// the mojibake on screen is a rendering limitation, not the response.
+  final bool charsetHonored;
 }
 
 /// Sends one HTTP request and returns the response.
@@ -78,13 +109,16 @@ class HttpToolResult {
 /// Throws [ArgumentError] for a non-http(s) URL or a bad method, and
 /// whatever [HttpClient] throws — [SocketException], [TimeoutException],
 /// [HandshakeException] — for transport failures, which the tool shows
-/// verbatim.
+/// verbatim. Passing [cancel] lets the caller abort mid-flight: the
+/// exchange's client is force-closed and the pending await surfaces as a
+/// transport error the caller recognises via [HttpCancelToken.isCancelled].
 Future<HttpToolResult> httpRequest({
   required String method,
   required String url,
   Map<String, String> headers = const {},
   String? body,
   Duration timeout = const Duration(seconds: 30),
+  HttpCancelToken? cancel,
 }) {
   final uri = Uri.tryParse(url.trim());
   if (uri == null ||
@@ -96,7 +130,7 @@ Future<HttpToolResult> httpRequest({
   if (verb.isEmpty) {
     throw ArgumentError.value(method, 'method', 'Empty method');
   }
-  return _send(verb, uri, headers, body, timeout);
+  return _send(verb, uri, headers, body, timeout, cancel);
 }
 
 Future<HttpToolResult> _send(
@@ -105,10 +139,17 @@ Future<HttpToolResult> _send(
   Map<String, String> headers,
   String? body,
   Duration timeout,
+  HttpCancelToken? cancel,
 ) async {
   final client = HttpClient()
     ..connectionTimeout = timeout
     ..idleTimeout = timeout;
+  if (cancel != null) {
+    // Force-closing the client turns every pending await into a transport
+    // error; the caller reads [HttpCancelToken.isCancelled] to tell a
+    // cancellation apart from a real failure.
+    unawaited(cancel._cancelled.then((_) => client.close(force: true)));
+  }
   final stopwatch = Stopwatch()..start();
   try {
     // `request.write` encodes with the request's `encoding`, which defaults
@@ -133,6 +174,7 @@ Future<HttpToolResult> _send(
     final request = await client
         .openUrl(method, uri)
         .timeout(timeout, onTimeout: () => throw TimeoutException('connect'));
+    request.maxRedirects = maxRedirects;
     headers.forEach(request.headers.set);
     if (bodyBytes != null) {
       if (contentType == null) {
@@ -174,12 +216,14 @@ Future<HttpToolResult> _send(
     }
     stopwatch.stop();
     final headerEntries = _headerEntries(response.headers);
+    final decoded = _decodeBody(builder.takeBytes(), response.headers);
     return HttpToolResult(
       statusCode: response.statusCode,
       reasonPhrase: response.reasonPhrase,
       headers: headerEntries.entries,
       headersTruncated: headerEntries.truncated,
-      body: _decodeBody(builder.takeBytes(), response.headers),
+      charsetHonored: decoded.honored,
+      body: decoded.text,
       elapsed: stopwatch.elapsed,
       url: response.redirects.isEmpty
           ? uri.toString()
@@ -230,9 +274,12 @@ List<int> _encodeBody(String body, String? contentType) {
 /// UTF-8 is the default and ISO-8859-1 is honoured when asked — the same
 /// two encodings [_encodeBody] supports outbound. A charset `dart:convert`
 /// cannot decode (GBK, Shift_JIS, …) falls back to UTF-8 with malformed
-/// sequences replaced: the tester shows what arrived rather than failing
-/// the whole request over a label it cannot honour.
-String _decodeBody(List<int> bytes, HttpHeaders headers) {
+/// sequences replaced, and `honored` reports false so the UI can flag the
+/// mojibake instead of presenting it as the response.
+({String text, bool honored}) _decodeBody(
+  List<int> bytes,
+  HttpHeaders headers,
+) {
   String? charset;
   try {
     charset = headers.contentType?.charset;
@@ -242,9 +289,13 @@ String _decodeBody(List<int> bytes, HttpHeaders headers) {
   switch (charset?.toLowerCase()) {
     case 'iso-8859-1':
     case 'latin1':
-      return latin1.decode(bytes);
+      return (text: latin1.decode(bytes), honored: true);
+    case null:
+    case 'utf-8':
+    case 'utf8':
+      return (text: utf8.decode(bytes, allowMalformed: true), honored: true);
     default:
-      return utf8.decode(bytes, allowMalformed: true);
+      return (text: utf8.decode(bytes, allowMalformed: true), honored: false);
   }
 }
 

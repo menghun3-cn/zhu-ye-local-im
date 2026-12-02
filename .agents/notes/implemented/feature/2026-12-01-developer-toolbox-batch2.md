@@ -78,7 +78,13 @@ lies about its own encoding. Response bodies decode under the charset the
 response's own Content-Type declares — UTF-8 by default, ISO-8859-1 when
 asked, anything `dart:convert` cannot decode falling back to UTF-8 with
 malformed sequences replaced, so a binary or foreign-charset body shows as
-mojibake rather than failing the request. The kept body is capped at
+mojibake rather than failing the request; `charsetHonored` reports that
+fallback so the UI can label the mojibake instead of passing it off as
+the response. Redirects follow `HttpClient` semantics capped at
+`maxRedirects` = 5, and the exchange is cancellable: an
+`HttpCancelToken` force-closes the client mid-flight and the send button
+becomes a cancel, because a tester stuck on a 30-second timeout should
+not have to wait it out. The kept body is capped at
 5 MB and reading *stops* there — draining the remainder of a 24 MB
 response just to discard it cost seconds — and the response header list
 is capped at 100 entries × 20 values each with `headersTruncated` saying
@@ -138,6 +144,37 @@ annoying in practice the algorithm can be revisited without changing the
 defeat the tool's purpose — the most common use is poking a public API or a
 docs endpoint while developing. The request is explicit and user-initiated,
 which is the same trust level as the app's own transfer server.
+
+## Threat model
+
+The HTTP tester's threat model is deliberately thin because the tool's
+purpose *is* arbitrary outbound HTTP. What is trusted and what is not:
+
+- **The user is the authorizer.** Every request is typed into a form and
+  sent by an explicit button press; nothing in the app constructs URLs,
+  attaches credentials, or replays a request on the user's behalf. There
+  is no ambient authority to abuse — no cookies, no auth headers the tool
+  adds itself, no stored state between sends.
+- **Redirects stay inside the same client semantics.** `HttpClient`
+  follows redirects and re-requests whatever `Location` says; the only
+  bound the tool adds is `maxRedirects` = 5 so a redirect loop cannot run
+  forever. A redirect can point anywhere http(s) can reach — including
+  RFC-1918 or link-local addresses — and that is accepted rather than
+  filtered: the developer using this tool is on the network they are
+  testing, and "is this address private?" is not a question the tool can
+  answer better than the user can. This is the same SSRF posture the
+  app's own LAN transfer code already takes.
+- **What is *not* trusted:** response size (5 MB body cap, 100×20 header
+  cap), response time (30 s timeout, now cancellable), and declared
+  charsets (only UTF-8 and ISO-8859-1 are honoured; anything else is
+  decoded as UTF-8 *and labelled* via `charsetHonored` so mojibake is
+  never presented as faithful output).
+- **Known residual:** `169.254.169.254`-style metadata endpoints and
+  internal services are reachable by design — blocking them would break
+  the tool's actual job of poking at whatever the developer points it at.
+  The mitigation is that the tool is manual, single-shot, and visible: it
+  cannot be driven by remote input, so the only "attacker" is the user
+  typing a URL.
 
 ## Consequences
 
