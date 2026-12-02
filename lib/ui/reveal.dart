@@ -1,6 +1,8 @@
 import 'dart:io';
 
-/// The file manager this Device opens a file's folder with.
+/// The file manager this Device shows a file in — its folder opened, with the
+/// file itself selected where the platform's file manager can be asked to
+/// select one.
 ///
 /// A class rather than a bare function for the same reason the composer's
 /// `FilePicker` is one: opening the folder hands over to the operating system's
@@ -15,8 +17,9 @@ import 'dart:io';
 /// This file stays free of Flutter imports on purpose: `test/ui/reveal_test.dart`
 /// runs under plain `dart test`, which cannot load `dart:ui`.
 abstract interface class Revealer {
-  /// Shows [path] to the user in this machine's file manager, and answers
-  /// whether it managed to.
+  /// Shows [path] to the user in this machine's file manager — the file
+  /// itself selected where the platform's file manager can be asked to
+  /// select one — and answers whether it managed to.
   Future<bool> reveal(String path);
 }
 
@@ -44,22 +47,39 @@ abstract interface class Revealer {
 /// fact about Explorer.
 String explorerArgument(String folder) => folder.replaceAll('/', r'\');
 
+/// The one argument [path] becomes on `explorer`'s command line when the file
+/// itself is to be selected in its folder, rather than the folder merely
+/// opened.
+///
+/// `/select,` and the path share a single token — Explorer reads the switch
+/// and its argument out of the same argument — so the pair goes out as one
+/// entry, and the quoting a launcher adds around an argument containing a
+/// space wraps the pair whole rather than splitting it. That is the shape
+/// `Process.run` already produces for a single list entry, which is why the
+/// rejection this switch once carried (see
+/// `2026-10-09-images-arrive-on-their-own-and-a-file-can-be-shown-in-its-folder`)
+/// does not apply: nothing here is ever two arguments for a quoting layer to
+/// pull apart.
+///
+/// [explorerArgument] runs on the path alone, before the prefix is added:
+/// applied to the whole token it would read the `/` of `/select,` itself as
+/// one of Explorer's switches and spell the switch `\select,`.
+String explorerSelectArgument(String path) =>
+    '/select,${explorerArgument(path)}';
+
 /// The folder [path] names a file inside, or null when it names no folder.
 ///
-/// **The folder is opened, not the file.** `explorer` can be asked to highlight
-/// one file with its `/select,` switch, but that switch carries its argument in
-/// the same token — `/select,C:\a b\c.png` — and any launcher that sees a space
-/// in an argument quotes the whole of it, which breaks the pairing. A path with
-/// a space in it is the ordinary case on Windows, so the reliable half is taken:
-/// the folder opens, and the file is in it. "Where is this" is answered either
-/// way, and it is answered the same way for every path. What the folder then has
-/// to look like before `explorer` will accept it is [explorerArgument]'s
-/// business, and it is the other half of the same parser.
+/// On Windows this is no longer what `explorer` is asked to open — the file
+/// itself is selected there (see [explorerSelectArgument]) — but the answer
+/// is still needed twice over: a bare name resolves to `.`, this process's
+/// working directory, and selecting inside a folder nobody asked about is
+/// wrong on every platform; and on Android the folder is still the only thing
+/// a file manager can be handed (see `system_reveal.dart`).
 ///
 /// A bare name — `photo.png`, with no directory part at all — resolves to `.`,
 /// which is this process's working directory rather than anything the user
-/// chose. Opening that would be opening a folder nobody asked about, so it
-/// answers null and the caller reports that it could not.
+/// chose. Answering null for it is what lets the caller report that it could
+/// not, rather than opening a folder nobody asked about.
 String? folderOf(String path) {
   if (path.isEmpty) return null;
   final parent = File(path).parent.path;

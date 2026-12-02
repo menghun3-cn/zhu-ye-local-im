@@ -4,6 +4,12 @@ Status: implemented
 
 English | [中文](2026-10-10-a-folder-spelled-with-the-wrong-slash-opened-documents.zh.md)
 
+Partially superseded by [revealing a file selects it](../feature/2026-12-02-revealing-a-file-selects-it.md):
+the `/select,` rejection recorded below no longer holds — the switch and its
+argument are one token, so quoting wraps the pair whole. The slash conversion
+itself (`explorerArgument`) is unchanged and still guards every Explorer
+argument, including the path inside `/select,`.
+
 ## Problem
 
 A file arrives, the user right-clicks it and chooses **打开所在目录**, and Explorer
