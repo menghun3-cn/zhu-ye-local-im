@@ -1,0 +1,8 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record with the project's
+# translation-pairing verifier:
+#   git hash-object 2026-12-08-a-draft-flushes-when-a-session-opens.md
+#   git hash-object 2026-12-08-a-draft-flushes-when-a-session-opens.zh.md
+2026-12-08-a-draft-flushes-when-a-session-opens.md: c09102ca7a4627c65a9023810621b1aa3e152b69
+2026-12-08-a-draft-flushes-when-a-session-opens.zh.md: 1e4f00aa299cab110ad0db9a492ce6169e50d294

@@ -256,6 +256,15 @@ final class LocalTransferController {
   /// the same name for different messages.
   final math.Random _unsentIds = math.Random.secure();
 
+  /// The sends owed to each peer, taken one at a time in the order they
+  /// were asked for.
+  ///
+  /// A draft's automatic flush and a manual resend can both be waiting on
+  /// the same conversation — a Session can blink up while the user taps
+  /// 重发 — and without the turn queue the same draft could be carried
+  /// twice, or a later draft could pass an earlier one still in flight.
+  final Map<String, Future<void>> _sendTurns = {};
+
   /// What the user has read of the conversation, and where they were last.
   ///
   /// A value object rather than fields spread across this class, because the
@@ -1336,9 +1345,9 @@ final class LocalTransferController {
   /// [AppRefusal.noSessionOpen] or [AppRefusal.noPeerConnected] — the two
   /// answers "there is no Session to carry this" comes back as. The words
   /// are kept exactly as they would have been offered: the conversation
-  /// draws the draft with a resend marker, [resendMessage] delivers it once
-  /// a Session exists again, and the conversation file keeps it across a
-  /// restart.
+  /// draws the draft with a resend marker, [_flushUnsent] delivers it when
+  /// a Session opens and [resendMessage] when the user taps 重发, and the
+  /// conversation file keeps it across a restart.
   ///
   /// [kind] is what the message carries: [PayloadKind.text] or
   /// [PayloadKind.emoji] with [text] as the body, [PayloadKind.file] or
@@ -1388,6 +1397,11 @@ final class LocalTransferController {
 
   /// Sends a queued draft again, this time as a real Transfer.
   ///
+  /// This is the manual road: [_flushUnsent] normally carries a draft out
+  /// the moment a Session opens, so a tap here is for what the automatic
+  /// pass could not deliver — a file that has since been restored, a send
+  /// the Session broke halfway through.
+  ///
   /// The draft leaves the unsent list before the send is attempted. A send
   /// that succeeds replaces it with an ordinary outgoing Transfer — a new
   /// message at the newest end of the conversation, not the draft's old
@@ -1401,23 +1415,88 @@ final class LocalTransferController {
       throw StateError('only an unsent message can be resent');
     }
     final handle = view.handle;
-    final index = _unsent.indexWhere((message) => message.handle == handle);
-    if (index < 0) {
-      throw StateError('the unsent message is no longer queued');
-    }
-    final message = _unsent.removeAt(index);
-    _notify();
-    try {
-      await _deliverUnsent(message);
-    } on Object {
-      // Appended rather than reinserted at [index]: the conversation sorts
-      // by `at`, so position in the list was never the order on screen.
-      _unsent.add(message);
+    return _inSendTurn(view.peer, () async {
+      final index = _unsent.indexWhere((message) => message.handle == handle);
+      if (index < 0) {
+        throw StateError('the unsent message is no longer queued');
+      }
+      final message = _unsent.removeAt(index);
       _notify();
+      try {
+        await _deliverUnsent(message);
+      } on Object {
+        // Appended rather than reinserted at [index]: the conversation sorts
+        // by `at`, so position in the list was never the order on screen.
+        _unsent.add(message);
+        _notify();
+        await _persistHistory();
+        rethrow;
+      }
       await _persistHistory();
-      rethrow;
-    }
-    await _persistHistory();
+    });
+  }
+
+  /// Runs [send] after the sends already queued for [peer] have finished.
+  ///
+  /// The chain's own link never carries a failure forward — one refused
+  /// send must not poison every send queued behind it — so what the next
+  /// turn queues behind is a settled copy, while the caller gets [send]'s
+  /// own result, errors included.
+  Future<void> _inSendTurn(Fingerprint peer, Future<void> Function() send) {
+    final key = peer.hex;
+    final previous = _sendTurns[key] ?? Future<void>.value();
+    final turn = previous.then((_) => send());
+    final settled = turn.catchError((Object _) {});
+    _sendTurns[key] = settled;
+    unawaited(
+      settled.whenComplete(() {
+        if (identical(_sendTurns[key], settled)) _sendTurns.remove(key);
+      }),
+    );
+    return turn;
+  }
+
+  /// Delivers every draft owed to [peer], oldest first, now that a Session
+  /// exists to carry them.
+  ///
+  /// This is [resendMessage] taken without the tap, and it runs on every
+  /// road that opens a Session — the sweep's redial, a pairing that just
+  /// committed, a connect by hand — because they all end in the same
+  /// adoption. A draft that still cannot go — its file has moved, the
+  /// Session died mid-pass — stays queued exactly as a failed resend
+  /// leaves it: for the next Session, or for the next tap.
+  void _flushUnsent(Fingerprint peer) {
+    unawaited(
+      _inSendTurn(peer, () async {
+        var delivered = false;
+        for (final message in List.of(_unsent)) {
+          if (message.peer != peer) continue;
+          // The pass walks a snapshot, but a draft can still leave the list
+          // while an earlier one is in flight — deleted by hand, or taken
+          // by a resend that won the turn. One no longer queued is not
+          // owed a send.
+          if (!_unsent.contains(message)) continue;
+          try {
+            await _deliverUnsent(message);
+          } on Object {
+            continue;
+          }
+          _unsent.removeWhere((queued) => queued.handle == message.handle);
+          delivered = true;
+        }
+        if (delivered) {
+          _notify();
+          await _persistHistory();
+        }
+      }).catchError((Object error) {
+        // Reaching here means the pass itself broke rather than a draft:
+        // whatever was not delivered is still queued for the next Session.
+        _notice(
+          'the messages queued for ${peer.short()} could not be sent: '
+          '$error',
+        );
+      }),
+    );
   }
 
   /// The send a draft is owed, through the same doors a fresh send takes.
@@ -2640,6 +2719,7 @@ final class LocalTransferController {
     );
     _notePeer(session);
     _notify();
+    _flushUnsent(session.peer);
   }
 
   void _drop(Fingerprint peer) {

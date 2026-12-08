@@ -63,6 +63,11 @@ still offline, the file has been moved — puts the draft back and is said
 out loud. The draft's id names the attempt; the Transfer's names the
 delivery, and the two are deliberately different things.
 
+The tap is the fallback rather than the only road: every Session
+establishment flushes the peer's drafts through the same path first — see
+[a draft flushes itself when a Session opens](2026-12-08-a-draft-flushes-when-a-session-opens.md).
+`resendMessage` remains for what the automatic pass could not deliver.
+
 **Drafts die with their conversation.** `deleteMessage`, `clearConversation`
 and `deleteConversation` all take the drafts with the rest, and the last
 also collects `appOwned` draft paths for deletion alongside the tracked
@@ -108,16 +113,18 @@ unchanged and correctly distinct.
 **Cost.** `transfers` now merges three sources, and every consumer of
 `TransferView` sees a new flag it must respect — `send == null` and
 `unsent == true` are the contract. A draft whose file has been moved or
-deleted fails at resend time rather than at queue time: `queueUnsentMessage`
-stores the path, not a promise the bytes are still there, and the restored
-draft plus the toast is the honest answer.
+deleted fails at delivery time — the automatic flush or a resend — rather
+than at queue time: `queueUnsentMessage` stores the path, not a promise
+the bytes are still there, and the restored draft plus the toast is the
+honest answer.
 
 **Testing.** `test/history/unsent_message_test.dart` pins the codec —
 round-trips, and the malformed shapes a hand-edit could produce.
 `test/app/app_controller_test.dart`'s `unsent messages` group pins the
 behaviour against real paired Devices on separate beacon networks: queue,
-resend-while-offline restores, resend-after-connect delivers, restart
-persistence through `MemoryMessageStore`, deletion, and the argument
-refusals. `test_flutter/ui/unsent_message_test.dart` pins the surface: the
+resend-while-offline restores, delivery once the Session opens without a
+tap, written order, exactly-once when a resend races the flush, a missing
+file staying queued for a manual resend, restart persistence through
+`MemoryMessageStore`, deletion, and the argument refusals. `test_flutter/ui/unsent_message_test.dart` pins the surface: the
 marker, the dialog, 取消 leaving the draft owed, and a file draft naming
 itself.
