@@ -251,12 +251,16 @@ void main() {
       await expectLater(loadMessages(store), throwsFormatException);
     });
 
-    test('a message that is not an object cannot be read', () async {
+    test('a message that is not an object is skipped, not fatal', () async {
+      // One undecodable entry must not cost the whole history: the same
+      // tolerance the groups and the outbox already had.
       final store = storeIn('messages.json');
-      File(store.path)
-          .writeAsStringSync('{"version": 1, "messages": ["nope"]}');
+      File(store.path).writeAsStringSync(
+        '{"version": 1, "messages": ["nope", ${jsonEncode(_message().toJson())}]}',
+      );
 
-      await expectLater(loadMessages(store), throwsFormatException);
+      final messages = await loadMessages(store);
+      expect(messages, hasLength(1));
     });
 
     test('saves that overlap do not race each other off the file', () async {

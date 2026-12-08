@@ -146,7 +146,14 @@ class _ConversationViewState extends State<ConversationView> {
     // A group of one is a direct conversation wearing a group's clothes:
     // with no other member the composer would write into the outbox's
     // void, so it goes the way a dissolved group's does.
-    if (group != null) return !group.dissolved && group.memberCount > 1;
+    if (group != null) {
+      // Membership is checked on this Device's own fingerprint, not only
+      // counted: a member the creator removed — or one that left — keeps a
+      // GroupView-shaped history but must not keep a composer.
+      return !group.dissolved &&
+          group.memberCount > 1 &&
+          group.has(controller.self.fingerprint);
+    }
     return _peerOf(controller) != null;
   }
 
@@ -1799,6 +1806,13 @@ class MessageBubble extends StatelessWidget {
           ),
         ),
       );
+    }
+    // A groupCtl record that decoded to no system line — a `sys:` code this
+    // build does not know, or an operation body it cannot read — draws
+    // nothing at all rather than falling through to a bubble that would show
+    // the protocol's raw JSON or kind token as if somebody had typed it.
+    if (view.group != null && view.kind == PayloadKind.groupCtl) {
+      return const SizedBox.shrink();
     }
     final outgoing = view.direction == TransferDirection.outgoing;
     final isGroup = view.group != null;

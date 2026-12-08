@@ -160,7 +160,13 @@ class GroupConversationMenuButton extends StatelessWidget {
               value: _GroupAction.dissolve,
               child: Text(l10n.groupDissolve),
             ),
-          ],
+          ] else if (group != null && !group.dissolved)
+            // The roster is a fact every member may see; only the actions
+            // on it are the creator's.
+            PopupMenuItem(
+              value: _GroupAction.manageMembers,
+              child: Text(l10n.groupMembersTitle),
+            ),
           if (canLeave)
             PopupMenuItem(
               value: _GroupAction.leave,

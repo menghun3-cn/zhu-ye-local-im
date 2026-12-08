@@ -321,7 +321,7 @@ String? describeGroupSystemMessage(
     GroupEventKind.create => l10n.groupEventCreate,
     GroupEventKind.rename => l10n.groupEventRename,
     GroupEventKind.add => l10n.groupEventAdd(
-      describeGroupMember(op.event.member ?? op.actor, controller),
+      _describeEventSubjects(op.event, op.actor, controller),
     ),
     GroupEventKind.remove => l10n.groupEventRemove(
       describeGroupMember(op.event.member ?? op.actor, controller),
@@ -331,6 +331,22 @@ String? describeGroupSystemMessage(
       describeGroupMember(op.event.member ?? op.actor, controller),
     ),
   };
+}
+
+/// The names an event's subjects resolve to, joined for a one-line label.
+///
+/// An add of several Devices names them all; anything else names at most
+/// one, with the operation's actor as the fallback the wire always had.
+String _describeEventSubjects(
+  GroupEvent event,
+  Fingerprint actor,
+  LocalTransferController controller,
+) {
+  final subjects = event.subjects;
+  if (subjects.isEmpty) return describeGroupMember(actor, controller);
+  return [
+    for (final subject in subjects) describeGroupMember(subject, controller),
+  ].join(', ');
 }
 
 /// A refusal from the app layer, as a sentence the user reads.

@@ -526,14 +526,14 @@ class _ConversationsPageState extends State<ConversationsPage> {
               fillColor: colors.surfaceSunken,
               hintText: l10n.searchConversations,
               prefixIcon: const Icon(Icons.search, size: 19),
-              // Three 48px buttons when a query shows the clear affordance
-              // (clear, new group, connect by address); two otherwise.
-              suffixIconConstraints: const BoxConstraints(maxWidth: 144),
-              suffixIcon: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (query.isNotEmpty)
-                    IconButton(
+              // Only the clear affordance lives in the suffix: at the
+              // narrowest list width a 48px button is all the field can
+              // spare, so the conversation-starting actions sit on their
+              // own row underneath instead.
+              suffixIconConstraints: const BoxConstraints(maxWidth: 48),
+              suffixIcon: query.isEmpty
+                  ? null
+                  : IconButton(
                       tooltip: l10n.clearSearch,
                       onPressed: () {
                         _search.clear();
@@ -541,22 +541,6 @@ class _ConversationsPageState extends State<ConversationsPage> {
                       },
                       icon: const Icon(Icons.close, size: 18),
                     ),
-                  IconButton(
-                    tooltip: l10n.newGroup,
-                    onPressed: () => showCreateGroupDialog(
-                      context,
-                      ControllerScope.of(context),
-                    ),
-                    icon: const Icon(Icons.group_add_outlined, size: 20),
-                  ),
-                  IconButton(
-                    tooltip: l10n.connectByAddress,
-                    onPressed: () =>
-                        showConnectByAddressDialog(context, controller),
-                    icon: const Icon(Icons.add, size: 20),
-                  ),
-                ],
-              ),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 10,
                 vertical: 10,
@@ -570,6 +554,28 @@ class _ConversationsPageState extends State<ConversationsPage> {
                 borderSide: BorderSide(color: colors.brandStrong),
               ),
             ),
+          ),
+        ),
+        // The two ways a conversation starts — a new group, a Device reached
+        // by address — on their own row so the search field keeps its full
+        // width at every list size.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              IconButton(
+                tooltip: l10n.newGroup,
+                onPressed: () => showCreateGroupDialog(context, controller),
+                icon: const Icon(Icons.group_add_outlined, size: 20),
+              ),
+              IconButton(
+                tooltip: l10n.connectByAddress,
+                onPressed: () =>
+                    showConnectByAddressDialog(context, controller),
+                icon: const Icon(Icons.add, size: 20),
+              ),
+            ],
           ),
         ),
         Expanded(
@@ -782,8 +788,8 @@ class _ConversationsPageState extends State<ConversationsPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.deleteConversationConfirmTitle),
-        content: Text(l10n.deleteConversationConfirmBody),
+        title: Text(l10n.deleteGroupConfirmTitle),
+        content: Text(l10n.deleteGroupConfirmBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),

@@ -821,19 +821,31 @@ final class LocalTransferController {
   /// the address and then the fingerprint short form, the same order
   /// [PeerView.displayName] uses. A token that matches nobody mentions
   /// nobody, which is the honest answer: `@typo` is words, not a mention.
-  Set<Fingerprint> mentionsInGroupText(String groupId, String text) {
+  Set<Fingerprint> mentionsInGroupText(String groupId, String text) =>
+      _mentionsInGroupText(groupId, text);
+
+  /// [mentionsInGroupText] with this Device counted as a possible mention.
+  ///
+  /// The composer resolves what *it* writes and never mentions itself; the
+  /// receiving side verifies what *it* was named in, which is the opposite
+  /// exclusion — so the same walk runs with [includeSelf] flipped, and self
+  /// answers to the alias this Device announces rather than to a PeerView
+  /// that, by construction, does not list it.
+  Set<Fingerprint> _verifiedMentionsInGroupText(String groupId, String text) =>
+      _mentionsInGroupText(groupId, text, includeSelf: true);
+
+  Set<Fingerprint> _mentionsInGroupText(
+    String groupId,
+    String text, {
+    bool includeSelf = false,
+  }) {
     final record = _groups[groupId];
     if (record == null) return const {};
     final self = _requireLocal().profile.self;
     final mentions = <Fingerprint>{};
     for (final member in record.members) {
-      if (member == self) continue;
-      final view = _peerViewFor(member);
-      final names = <String>{
-        if (view != null) view.alias ?? '',
-        if (view != null) view.displayName,
-        member.short(),
-      }..removeWhere((name) => name.isEmpty);
+      if (!includeSelf && member == self) continue;
+      final names = _mentionNamesFor(member);
       for (final name in names) {
         if (_mentionsName(text, name)) {
           mentions.add(member);
@@ -842,6 +854,25 @@ final class LocalTransferController {
       }
     }
     return mentions;
+  }
+
+  /// The names [member] answers to in an `@`-mention on this Device.
+  ///
+  /// The announced alias and display name when a PeerView knows the member,
+  /// the fingerprint short form always, and — for this Device itself, which
+  /// no PeerView lists — the alias it announces.
+  Set<String> _mentionNamesFor(Fingerprint member) {
+    final view = _peerViewFor(member);
+    final names = <String>{
+      if (view != null) view.alias ?? '',
+      if (view != null) view.displayName,
+      member.short(),
+    }..removeWhere((name) => name.isEmpty);
+    final local = _local;
+    if (view == null && local != null && member == local.profile.self) {
+      names.add(local.profile.alias);
+    }
+    return names;
   }
 
   /// Whether [text] contains `@`[name] as a whole token.
@@ -923,7 +954,18 @@ final class LocalTransferController {
       dissolved: dissolved || record.dissolved,
       actor: self,
       eventId: _newUnsentId(),
-      event: GroupEvent(kind: event, member: eventMember),
+      event: GroupEvent(
+        kind: event,
+        member: eventMember,
+        // An add names everyone it actually added — the delta, not the
+        // request, so Devices already in the group are not announced as
+        // joining twice. Sorted so the wire form is stable.
+        members: [
+          if (event == GroupEventKind.add)
+            ...roster.difference(record.members).toList()
+              ..sort((a, b) => a.hex.compareTo(b.hex)),
+        ],
+      ),
     );
     // The previous roster is told as well as the new one: a removed member
     // is not in [op.members] but is exactly the Device that most needs the
@@ -1577,14 +1619,16 @@ final class LocalTransferController {
       } else if (_isMemberLeaveOp(op, existing)) {
         // A leave is the one operation whose actor is not the creator, and
         // [GroupOp.record] would crown the leaver with the creator's seat —
-        // the record has to be built with the creator it already had.
+        // the record has to be built with the creator it already had. The
+        // name and the dissolved flag come from the held record too, not
+        // from the operation: a leave changes the roster and nothing else.
         record = GroupRecord(
           id: op.groupId,
-          name: op.name,
+          name: existing.name,
           creator: existing.creator,
           members: op.members,
           seq: op.seq,
-          dissolved: op.dissolved,
+          dissolved: existing.dissolved,
         );
       } else {
         _notice(
@@ -1595,12 +1639,17 @@ final class LocalTransferController {
       }
     } else {
       // The same adoption rule [_groupOpApplies] checks: a group this Device
-      // was never in is not adopted — unless the op names it as the member
-      // a change was about, because that record is what lets the next op
-      // sort the truth out. A leave is never adopted: its actor is not the
-      // creator, so the record it would build has the wrong one.
-      if (op.event.kind == GroupEventKind.leave ||
-          (!op.members.contains(self) && op.event.member != self)) {
+      // was never in is not adopted — unless the op is the kind allowed to
+      // birth or tombstone one. A leave is never adopted: its actor is not
+      // the creator, so the record it would build has the wrong one.
+      final selfMember = op.members.contains(self);
+      final adoptable =
+          op.event.kind != GroupEventKind.leave &&
+          op.seq <= kMaxGroupSeq &&
+          (!selfMember
+              ? op.event.subjects.contains(self)
+              : op.event.kind == GroupEventKind.create || op.dissolved);
+      if (!adoptable) {
         _notice(
           'ignored a group update for ${op.groupId}: this Device is not '
           'a member',
@@ -4069,13 +4118,15 @@ final class LocalTransferController {
       _notify();
       return;
     }
-    // Mentions are claims the sender made; only members can be mentioned,
-    // so anything else is dropped rather than trusted — a forged mention
-    // must not light up a badge for a Device that was never named.
-    final mentions = {
-      for (final member in envelope.mentions)
-        if (group.members.contains(member)) member,
-    };
+    // Mentions are claims the sender made, and a claim is only honoured
+    // when the message actually makes it: the declared set is intersected
+    // with what the body really @-names on this Device's roster, so a
+    // sender cannot light somebody's badge by declaring it. Anything still
+    // outside the roster is dropped rather than trusted.
+    final mentions = _verifiedMentionsInGroupText(
+      envelope.groupId,
+      envelope.body,
+    ).intersection(envelope.mentions);
     _track(
       offer,
       peer,
@@ -4165,27 +4216,44 @@ final class LocalTransferController {
     // refused as a non-creator's. The leaver itself needs no record — it
     // is out — and everyone else either already holds the group or will
     // be told by a later operation that names it properly.
-    if (op.event.kind == GroupEventKind.leave) return false;
-    // A group this Device has never seen is still adopted when the op names
-    // it — as a member, or as the member a remove just took out. Holding the
-    // record is what lets a later op correct it: an out-of-order create
-    // arriving after the remove it was superseded by must lose on seq, and
-    // it can only lose to a record that exists.
-    return op.members.contains(self) || op.event.member == self;
+    if (op.event.kind == GroupEventKind.leave || op.seq > kMaxGroupSeq) {
+      return false;
+    }
+    if (!op.members.contains(self)) {
+      // A record this Device is not in is only worth holding when the op
+      // is about this Device specifically — the remove or dissolve that
+      // took it out. Holding the record is what lets a later op correct it:
+      // an out-of-order create arriving after the remove it was superseded
+      // by must lose on seq, and it can only lose to a record that exists.
+      return op.event.subjects.contains(self);
+    }
+    // This Device would be a member of whatever is adopted, which means a
+    // live group can only be born from the operation that creates it — a
+    // rename, add or remove snapshot naming this Device is indistinguishable
+    // from a phantom group its sender invented. A dissolved snapshot is
+    // terminal, so it may be held as the history it claims to be.
+    return op.event.kind == GroupEventKind.create || op.dissolved;
   }
 
   /// Whether [op] is exactly "[op.actor] left [existing]" — the one roster
   /// change a non-creator may announce.
   ///
   /// Verified field by field rather than trusted from the event label: the
-  /// actor must be a current member, and the resulting roster must be the
-  /// current one minus exactly that actor. Anything else a non-creator
-  /// sends is not a leave, it is a forgery.
+  /// actor must be a current member, the resulting roster must be the
+  /// current one minus exactly that actor, and everything a leave is *not*
+  /// allowed to touch — the name, the dissolved flag, and the sequence
+  /// number, which must be exactly the next one — must match what is
+  /// already held. Without the last checks a "leave" could rename the
+  /// group, dissolve it, or plant a sequence number no honest operation
+  /// would ever exceed, freezing the group against every later update.
   static bool _isMemberLeaveOp(GroupOp op, GroupRecord existing) {
     if (op.event.kind != GroupEventKind.leave ||
         existing.dissolved ||
         op.actor == existing.creator ||
-        !existing.members.contains(op.actor)) {
+        !existing.members.contains(op.actor) ||
+        op.seq != existing.seq + 1 ||
+        op.name != existing.name ||
+        op.dissolved) {
       return false;
     }
     final expected = existing.members.difference({op.actor});

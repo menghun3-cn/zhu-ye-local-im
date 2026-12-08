@@ -261,10 +261,11 @@ Future<StoredConversation> loadConversation(MessageStore store) async {
   }
   final messages = <MessageRecord>[];
   for (final entry in raw) {
-    if (entry is! Map) {
-      throw const FormatException('every message must be an object');
-    }
-    messages.add(MessageRecord.fromJson(entry.cast<String, Object?>()));
+    // A corrupt entry is dropped rather than failing the whole history, the
+    // same rule the groups and the outbox follow: losing one message is a
+    // smaller wrong than losing every message ever sent.
+    final message = _messageOrNull(entry);
+    if (message != null) messages.add(message);
   }
   final rawReading = json['reading'];
   final reading = rawReading == null
@@ -274,7 +275,9 @@ Future<StoredConversation> loadConversation(MessageStore store) async {
   final unsent = <UnsentMessage>[
     if (rawUnsent != null)
       for (final entry in _list(rawUnsent, 'unsent'))
-        UnsentMessage.fromJson(_object(entry, 'unsent')),
+        // Same tolerance as the messages: one undecodable owed message is
+        // dropped, not the whole queue with it.
+        ?_unsentOrNull(entry),
   ];
   final rawGroups = json['groups'];
   final groups = <GroupRecord>[
@@ -353,6 +356,24 @@ Future<void> saveMessages(List<MessageRecord> messages, MessageStore store) {
     StoredConversation(messages: messages, reading: ConversationReading()),
     store,
   );
+}
+
+/// One message entry, or null when it does not decode — see the call site.
+MessageRecord? _messageOrNull(Object? entry) {
+  try {
+    return MessageRecord.fromJson(_object(entry, 'messages'));
+  } on Object {
+    return null;
+  }
+}
+
+/// One owed-message entry, or null when it does not decode.
+UnsentMessage? _unsentOrNull(Object? entry) {
+  try {
+    return UnsentMessage.fromJson(_object(entry, 'unsent'));
+  } on Object {
+    return null;
+  }
 }
 
 /// One group entry, or null when it does not decode — see the call site.

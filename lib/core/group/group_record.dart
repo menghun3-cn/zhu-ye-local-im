@@ -12,6 +12,14 @@ import '../identity/fingerprint.dart';
 /// could hurt.
 const int kMaxGroupMembers = 64;
 
+/// The highest sequence number a group operation may carry.
+///
+/// Legitimate sequences count management operations one at a time, so they
+/// stay small for the life of any real group; the bound exists so a forged
+/// operation cannot plant a sequence no honest operation will ever exceed —
+/// which would freeze the group against every later, real update.
+const int kMaxGroupSeq = 4096;
+
 /// The key a group conversation is stored and addressed under.
 ///
 /// A direct conversation is keyed by the peer's Fingerprint hex; a group
@@ -199,7 +207,7 @@ enum GroupEventKind {
 /// The decorative half of a management operation: what happened, to whom.
 final class GroupEvent {
   /// Builds an event.
-  const GroupEvent({required this.kind, this.member});
+  const GroupEvent({required this.kind, this.member, this.members = const []});
 
   /// What happened.
   final GroupEventKind kind;
@@ -207,10 +215,21 @@ final class GroupEvent {
   /// Who an add or a remove was about, when the operation names one.
   final Fingerprint? member;
 
+  /// Everyone an add was about, when it was about several.
+  ///
+  /// [member] stays the single-name field the wire has always carried; an
+  /// add of several Devices names them all here so the system line can say
+  /// who joined rather than only who the snapshot's actor is.
+  final List<Fingerprint> members;
+
+  /// Every Device this event is about, [member] included when set.
+  Set<Fingerprint> get subjects => {?member, ...members};
+
   /// This event as JSON.
   Map<String, Object?> toJson() => {
     'k': kind.wireName,
     if (member != null) 'm': member!.hex,
+    if (members.isNotEmpty) 'ms': [for (final m in members) m.hex],
   };
 
   /// Reads an event back, or null when it is not one this build understands.
@@ -230,7 +249,22 @@ final class GroupEvent {
         return null;
       }
     }
-    return GroupEvent(kind: kind, member: member);
+    final rawMembers = json['ms'];
+    final members = <Fingerprint>[];
+    if (rawMembers != null) {
+      if (rawMembers is! List || rawMembers.length > kMaxGroupMembers) {
+        return null;
+      }
+      for (final entry in rawMembers) {
+        if (entry is! String) return null;
+        try {
+          members.add(Fingerprint(entry));
+        } on FormatException {
+          return null;
+        }
+      }
+    }
+    return GroupEvent(kind: kind, member: member, members: members);
   }
 }
 
