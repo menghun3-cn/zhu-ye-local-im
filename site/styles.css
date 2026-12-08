@@ -336,7 +336,7 @@ svg { display: block; }
 }
 
 /* 两栏说明（左侧一列窄标题，右侧正文） */
-.split { margin-top: var(--s4); display: grid; grid-template-columns: 180px 1fr; gap: var(--s4) var(--s5); }
+.split { margin: var(--s4) 0 0; display: grid; grid-template-columns: 180px 1fr; gap: var(--s4) var(--s5); }
 .split dt { font-size: var(--fs-label); font-weight: 600; color: var(--text); }
 .split dd { margin: 0; font-size: var(--fs-label); color: var(--text-2); }
 .split > div + div { padding-top: var(--s4); border-top: 1px solid var(--border); }

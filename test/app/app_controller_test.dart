@@ -2420,6 +2420,11 @@ void main() {
     TransferView theDraft(TestDevice device) =>
         device.controller.transfers.singleWhere((view) => view.unsent);
 
+    TransferView draftNamed(TestDevice device, String name) => device
+        .controller
+        .transfers
+        .singleWhere((view) => view.unsent && view.names.contains(name));
+
     test(
       'a message queued with no Session is a marked draft, not lost',
       () async {
@@ -2466,35 +2471,25 @@ void main() {
       expect(bob.controller.transfers, isEmpty);
     });
 
-    test('a resend once the Session is up delivers the draft', () async {
+    test('a draft is delivered on its own once the Session is up', () async {
       final (alice, bob) = await pairedButOffline();
       await alice.controller.queueUnsentMessage(
         peer: bob.fingerprint,
         kind: PayloadKind.text,
         text: 'now you can hear me',
       );
-      final draft = theDraft(alice);
 
       await alice.controller.connectTo(
         address: InternetAddress.loopbackIPv4.address,
         port: bob.controller.listenPort,
       );
-      await until(
-        () =>
-            alice.controller.sessions.isNotEmpty &&
-            bob.controller.sessions.isNotEmpty,
-        description: 'the Session to come up on both Devices',
-      );
-
-      await alice.controller.resendMessage(draft);
 
       await until(
-        () =>
-            bob.controller.transfers.isNotEmpty &&
-            bob.controller.transfers.single.state.isSettled,
-        description: 'Bob to receive the resent text',
+        () => bob.controller.transfers.any(
+          (view) => view.text == 'now you can hear me' && view.state.isSettled,
+        ),
+        description: 'Bob to receive the draft without a resend',
       );
-      expect(bob.controller.transfers.single.text, 'now you can hear me');
       expect(
         alice.controller.transfers.where((view) => view.unsent),
         isEmpty,
@@ -2508,47 +2503,229 @@ void main() {
       );
     });
 
-    test('a queued file resends through the file road', () async {
+    test(
+      'drafts owed to one peer flush in the order they were written',
+      () async {
+        final (alice, bob) = await pairedButOffline();
+        final home = tempDirectory('local-transfer-unsent-');
+        // Files rather than texts: an offer is the one arrival a test can
+        // read in order — text settles on arrival and the view list sorts
+        // by timestamp, which two sends in the same millisecond cannot pin.
+        final first = File('${home.path}${Platform.pathSeparator}first.bin')
+          ..writeAsBytesSync([1]);
+        final second = File('${home.path}${Platform.pathSeparator}second.bin')
+          ..writeAsBytesSync([2]);
+        await alice.controller.queueUnsentMessage(
+          peer: bob.fingerprint,
+          kind: PayloadKind.file,
+          file: first,
+        );
+        await alice.controller.queueUnsentMessage(
+          peer: bob.fingerprint,
+          kind: PayloadKind.file,
+          file: second,
+        );
+
+        await alice.controller.connectTo(
+          address: InternetAddress.loopbackIPv4.address,
+          port: bob.controller.listenPort,
+        );
+        await until(
+          () => bob.offers.length == 2,
+          description: 'Bob to be offered both files',
+        );
+
+        expect(
+          [for (final offer in bob.offers) offer.items.single.name],
+          ['first.bin', 'second.bin'],
+          reason: 'the older draft is not overtaken by the newer one',
+        );
+        for (final offer in List.of(bob.offers)) {
+          await bob.controller.reject(offer);
+        }
+        await until(
+          () =>
+              alice.controller.transfers.every((view) => view.state.isSettled),
+          description: "Alice's outgoing file Transfers to settle",
+        );
+      },
+    );
+
+    test('a resend racing the flush carries the draft exactly once', () async {
+      final (alice, bob) = await pairedButOffline();
+      await alice.controller.queueUnsentMessage(
+        peer: bob.fingerprint,
+        kind: PayloadKind.text,
+        text: 'once only',
+      );
+      final draft = theDraft(alice);
+
+      await alice.controller.connectTo(
+        address: InternetAddress.loopbackIPv4.address,
+        port: bob.controller.listenPort,
+      );
+      // Whoever wins the send turn delivers it; the loser finds the draft
+      // already gone and has nothing to do. What must never happen is two
+      // deliveries — and resendMessage no longer reports that nothing-left
+      // as a failure, so this call succeeding either way is the contract.
+      await alice.controller.resendMessage(draft);
+
+      await until(
+        () => bob.controller.transfers.any((view) => view.text == 'once only'),
+        description: 'Bob to receive the draft once',
+      );
+      expect(
+        bob.controller.transfers.where((view) => view.text == 'once only'),
+        hasLength(1),
+      );
+      expect(alice.controller.transfers.where((view) => view.unsent), isEmpty);
+    });
+
+    test('a failed resend does not reorder what the flush delivers', () async {
       final (alice, bob) = await pairedButOffline();
       final home = tempDirectory('local-transfer-unsent-');
-      final source = File('${home.path}${Platform.pathSeparator}payload.bin')
-        ..writeAsBytesSync(List<int>.filled(64, 3));
-
+      final first = File('${home.path}${Platform.pathSeparator}a.bin')
+        ..writeAsBytesSync([1]);
+      final second = File('${home.path}${Platform.pathSeparator}b.bin')
+        ..writeAsBytesSync([2]);
       await alice.controller.queueUnsentMessage(
         peer: bob.fingerprint,
         kind: PayloadKind.file,
-        file: source,
+        file: first,
       );
-      final draft = theDraft(alice);
-      expect(draft.names, ['payload.bin']);
-      expect(draft.localPath, source.path);
+      await alice.controller.queueUnsentMessage(
+        peer: bob.fingerprint,
+        kind: PayloadKind.file,
+        file: second,
+      );
+
+      // The tap fails the same way the first send did — the peer is
+      // still away — and must not jump the draft behind its elder: a
+      // retry is not a re-write.
+      await expectLater(
+        alice.controller.resendMessage(draftNamed(alice, 'a.bin')),
+        throwsA(isA<AppStateException>()),
+      );
 
       await alice.controller.connectTo(
         address: InternetAddress.loopbackIPv4.address,
         port: bob.controller.listenPort,
       );
       await until(
-        () =>
-            alice.controller.sessions.isNotEmpty &&
-            bob.controller.sessions.isNotEmpty,
-        description: 'the Session to come up on both Devices',
+        () => bob.offers.length == 2,
+        description: 'Bob to be offered both files',
       );
-      await alice.controller.resendMessage(draft);
 
-      await until(
-        () => bob.offers.isNotEmpty,
-        description: 'Bob to be offered the file',
+      expect(
+        [for (final offer in bob.offers) offer.items.single.name],
+        ['a.bin', 'b.bin'],
+        reason: 'the failed resend kept its place in the written order',
       );
-      expect(bob.offers.single.kind, PayloadKind.file);
-      await bob.controller.reject(bob.offers.single);
-      // Bob's refusal has to reach Alice before this test lets go: the
-      // outgoing Transfer keeps the source file open until it settles, and
-      // the temp-directory teardown cannot delete a file that is still held.
+      for (final offer in List.of(bob.offers)) {
+        await bob.controller.reject(offer);
+      }
       await until(
         () => alice.controller.transfers.every((view) => view.state.isSettled),
-        description: "Alice's outgoing file Transfer to settle",
+        description: "Alice's outgoing file Transfers to settle",
       );
     });
+
+    test(
+      'a draft whose file is gone stays queued for a manual resend',
+      () async {
+        final (alice, bob) = await pairedButOffline();
+        final home = tempDirectory('local-transfer-unsent-');
+        final source = File('${home.path}${Platform.pathSeparator}payload.bin')
+          ..writeAsBytesSync(List<int>.filled(64, 3));
+        await alice.controller.queueUnsentMessage(
+          peer: bob.fingerprint,
+          kind: PayloadKind.file,
+          file: source,
+        );
+        final draft = theDraft(alice);
+        await source.delete();
+
+        await alice.controller.connectTo(
+          address: InternetAddress.loopbackIPv4.address,
+          port: bob.controller.listenPort,
+        );
+        await until(
+          () =>
+              alice.controller.sessions.isNotEmpty &&
+              bob.controller.sessions.isNotEmpty,
+          description: 'the Session to come up on both Devices',
+        );
+        // The resend queues behind the automatic flush, so by the time it
+        // fails the flush has already had its chance — and failed the same
+        // way, leaving the draft owed.
+        await expectLater(
+          alice.controller.resendMessage(draft),
+          throwsA(anything),
+        );
+        expect(theDraft(alice).names, ['payload.bin']);
+        expect(bob.offers, isEmpty);
+
+        await source.writeAsBytes(List<int>.filled(64, 3));
+        await alice.controller.resendMessage(draft);
+
+        await until(
+          () => bob.offers.isNotEmpty,
+          description: 'Bob to be offered the restored file',
+        );
+        expect(bob.offers.single.kind, PayloadKind.file);
+        await bob.controller.reject(bob.offers.single);
+        await until(
+          () =>
+              alice.controller.transfers.every((view) => view.state.isSettled),
+          description: "Alice's outgoing file Transfer to settle",
+        );
+      },
+    );
+
+    test(
+      'a queued file is delivered on its own once the Session is up',
+      () async {
+        final (alice, bob) = await pairedButOffline();
+        final home = tempDirectory('local-transfer-unsent-');
+        final source = File('${home.path}${Platform.pathSeparator}payload.bin')
+          ..writeAsBytesSync(List<int>.filled(64, 3));
+
+        await alice.controller.queueUnsentMessage(
+          peer: bob.fingerprint,
+          kind: PayloadKind.file,
+          file: source,
+        );
+        final draft = theDraft(alice);
+        expect(draft.names, ['payload.bin']);
+        expect(draft.localPath, source.path);
+
+        await alice.controller.connectTo(
+          address: InternetAddress.loopbackIPv4.address,
+          port: bob.controller.listenPort,
+        );
+        await until(
+          () =>
+              alice.controller.sessions.isNotEmpty &&
+              bob.controller.sessions.isNotEmpty,
+          description: 'the Session to come up on both Devices',
+        );
+
+        await until(
+          () => bob.offers.isNotEmpty,
+          description: 'Bob to be offered the file without a resend',
+        );
+        expect(bob.offers.single.kind, PayloadKind.file);
+        await bob.controller.reject(bob.offers.single);
+        // Bob's refusal has to reach Alice before this test lets go: the
+        // outgoing Transfer keeps the source file open until it settles, and
+        // the temp-directory teardown cannot delete a file that is still held.
+        await until(
+          () =>
+              alice.controller.transfers.every((view) => view.state.isSettled),
+          description: "Alice's outgoing file Transfer to settle",
+        );
+      },
+    );
 
     test('a draft survives a restart through the message store', () async {
       final kept = MemoryMessageStore();
@@ -2580,6 +2757,50 @@ void main() {
       expect(draft.text, 'remember me');
       expect(draft.peer, bob.fingerprint);
     });
+
+    test(
+      'a restored draft flushes on the Session that follows a restart',
+      () async {
+        final kept = MemoryMessageStore();
+        final profile = MemoryProfileStore();
+        final alice = await startDevice(
+          MemoryBeaconHub().a,
+          'Alice',
+          messageStore: kept,
+          store: profile,
+        );
+        final bob = await startDevice(MemoryBeaconHub().a, 'Bob');
+        await pairDirectly(alice, bob);
+        await alice.controller.queueUnsentMessage(
+          peer: bob.fingerprint,
+          kind: PayloadKind.text,
+          text: 'after the restart',
+        );
+
+        await alice.controller.close();
+        final restarted = await startDevice(
+          MemoryBeaconHub().a,
+          'Alice',
+          messageStore: kept,
+          store: profile,
+        );
+
+        await restarted.controller.connectTo(
+          address: InternetAddress.loopbackIPv4.address,
+          port: bob.controller.listenPort,
+        );
+        await until(
+          () => bob.controller.transfers.any(
+            (view) => view.text == 'after the restart' && view.state.isSettled,
+          ),
+          description: 'Bob to receive the restored draft without a resend',
+        );
+        expect(
+          restarted.controller.transfers.where((view) => view.unsent),
+          isEmpty,
+        );
+      },
+    );
 
     test('deleting a draft takes it off the screen and the disk', () async {
       final kept = MemoryMessageStore();
