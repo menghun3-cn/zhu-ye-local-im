@@ -143,7 +143,10 @@ class _ConversationViewState extends State<ConversationView> {
   /// history stays and its composer goes.
   bool _canSend(LocalTransferController controller) {
     final group = widget.group;
-    if (group != null) return !group.dissolved;
+    // A group of one is a direct conversation wearing a group's clothes:
+    // with no other member the composer would write into the outbox's
+    // void, so it goes the way a dissolved group's does.
+    if (group != null) return !group.dissolved && group.memberCount > 1;
     return _peerOf(controller) != null;
   }
 
@@ -2009,8 +2012,46 @@ class MessageBubble extends StatelessWidget {
   /// as belonging to the words rather than to the sender. Anything else
   /// draws the bubble alone, exactly as it always did.
   Widget _withUnsentMarker(BuildContext context, Widget bubble) {
+    final l10n = AppLocalizations.of(context);
+    // Part of a group message has landed while copies are still owed to
+    // members that were unreachable: the bubble is real, but "sent" is only
+    // half true, so the count of members still to reach rides beside it —
+    // the same side and weight the queued marker uses.
+    if (view.groupOwed > 0) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Tooltip(
+            message: l10n.groupOwedMembers(view.groupOwed),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.schedule_send_outlined,
+                    size: 16,
+                    color: WeChatColors.of(context).secondaryText,
+                  ),
+                  const SizedBox(width: 2),
+                  Text(
+                    '${view.groupOwed}',
+                    style: TextStyle(
+                      fontSize: WeChat.fontSizeMeta,
+                      color: WeChatColors.of(context).secondaryText,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(child: bubble),
+        ],
+      );
+    }
     if (view.groupQueued) {
-      final l10n = AppLocalizations.of(context);
       return Row(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -2278,6 +2319,32 @@ class MessageBubble extends StatelessWidget {
   /// bookkeeping to show.
   bool get _showsReceipt => view.kind == PayloadKind.file;
 
+  /// The ranges of `@`-mentions inside [text], resolved against the names
+  /// this Device knows each mentioned member by.
+  ///
+  /// A mention is a Fingerprint on the wire, but the words are a name the
+  /// sender typed — so every name a member answers to here (its announced
+  /// alias, its display name, its short fingerprint) is tried, with the
+  /// same whole-token rule the composer resolved them by. A member this
+  /// Device cannot name contributes nothing, which is the honest answer:
+  /// an unresolvable mention is not highlighted rather than guessed at.
+  List<({int start, int end})> _mentionRanges(String text) {
+    final mentioned = view.mentions;
+    if (mentioned.isEmpty || view.group == null) return const [];
+    final names = <String>{};
+    for (final fingerprint in mentioned) {
+      for (final peer in controller.peers) {
+        if (peer.fingerprint != fingerprint) continue;
+        final alias = peer.alias;
+        if (alias != null && alias.isNotEmpty) names.add(alias);
+        names.add(peer.displayName);
+        names.add(fingerprint.short());
+      }
+    }
+    names.removeWhere((name) => name.isEmpty);
+    return mentionTokenRanges(text, names);
+  }
+
   /// Whether this message is a single emoji face, drawn large like a sticker.
   bool get _isEmoji => view.kind == PayloadKind.emoji;
 
@@ -2335,6 +2402,11 @@ class MessageBubble extends StatelessWidget {
           color: ink,
         ),
         linkColor: colors.brandStrong,
+        mentionRanges: _mentionRanges(text),
+        mentionStyle: TextStyle(
+          color: colors.brandStrong,
+          fontWeight: FontWeight.w600,
+        ),
       );
     }
     if (view.kind == PayloadKind.image) return _image(contentWidth, ink);
@@ -2565,6 +2637,8 @@ class _LinkifiedText extends StatefulWidget {
     required this.text,
     required this.style,
     required this.linkColor,
+    this.mentionRanges = const [],
+    this.mentionStyle,
   });
 
   /// The message's words.
@@ -2575,6 +2649,14 @@ class _LinkifiedText extends StatefulWidget {
 
   /// What an address is drawn in.
   final Color linkColor;
+
+  /// The half-open ranges an `@`-mention occupies in [text], from
+  /// `mentionTokenRanges`. Empty for a direct message or one that mentions
+  /// nobody.
+  final List<({int start, int end})> mentionRanges;
+
+  /// What a mention is drawn in, merged over [style].
+  final TextStyle? mentionStyle;
 
   @override
   State<_LinkifiedText> createState() => _LinkifiedTextState();
@@ -2595,7 +2677,9 @@ class _LinkifiedTextState extends State<_LinkifiedText> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text ||
         oldWidget.style != widget.style ||
-        oldWidget.linkColor != widget.linkColor) {
+        oldWidget.linkColor != widget.linkColor ||
+        oldWidget.mentionRanges != widget.mentionRanges ||
+        oldWidget.mentionStyle != widget.mentionStyle) {
       _rebuild();
     }
   }
@@ -2615,35 +2699,65 @@ class _LinkifiedTextState extends State<_LinkifiedText> {
     _recognizers.clear();
     final text = widget.text;
     final links = messageLinks(text);
-    if (links.isEmpty) {
+    // Mentions that land inside an address stay the address's: `@` inside a
+    // URL is the URL's own character, not a name.
+    final mentions = [
+      for (final range in widget.mentionRanges)
+        if (!links.any(
+          (link) => range.start < link.end && link.start < range.end,
+        ))
+          range,
+    ];
+    if (links.isEmpty && mentions.isEmpty) {
       _root = TextSpan(text: text, style: widget.style);
       return;
     }
     final linkStyle = widget.style.merge(
       TextStyle(color: widget.linkColor, decoration: TextDecoration.underline),
     );
+    final mentionStyle = widget.style.merge(widget.mentionStyle);
+    // Every specially-drawn range, links and mentions together, ordered so
+    // the spans between them are plain ink.
+    final specials = <({int start, int end, bool link, int index})>[
+      for (var i = 0; i < links.length; i++)
+        (start: links[i].start, end: links[i].end, link: true, index: i),
+      for (var i = 0; i < mentions.length; i++)
+        (start: mentions[i].start, end: mentions[i].end, link: false, index: i),
+    ]..sort((a, b) => a.start.compareTo(b.start));
     final children = <InlineSpan>[];
     var cursor = 0;
-    for (final link in links) {
-      if (link.start > cursor) {
+    for (final special in specials) {
+      if (special.start < cursor) continue;
+      if (special.start > cursor) {
         children.add(
           TextSpan(
-            text: text.substring(cursor, link.start),
+            text: text.substring(cursor, special.start),
             style: widget.style,
           ),
         );
       }
-      final recognizer = TapGestureRecognizer()
-        ..onTap = () => unawaited(LinkResolution.opener.open(link.url));
-      _recognizers.add(recognizer);
-      children.add(
-        TextSpan(
-          text: text.substring(link.start, link.end),
-          style: linkStyle,
-          recognizer: recognizer,
-        ),
-      );
-      cursor = link.end;
+      if (special.link) {
+        final link = links[special.index];
+        final recognizer = TapGestureRecognizer()
+          ..onTap = () => unawaited(LinkResolution.opener.open(link.url));
+        _recognizers.add(recognizer);
+        children.add(
+          TextSpan(
+            text: text.substring(link.start, link.end),
+            style: linkStyle,
+            recognizer: recognizer,
+          ),
+        );
+      } else {
+        final range = mentions[special.index];
+        children.add(
+          TextSpan(
+            text: text.substring(range.start, range.end),
+            style: mentionStyle,
+          ),
+        );
+      }
+      cursor = special.end;
     }
     if (cursor < text.length) {
       children.add(TextSpan(text: text.substring(cursor), style: widget.style));

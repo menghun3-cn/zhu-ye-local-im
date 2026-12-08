@@ -631,17 +631,40 @@ final class ClipboardMessage extends WireMessage {
 /// stops being an assumption and becomes something the handshake checked.
 ///
 /// It carries nothing. Its authentication tag is the whole payload.
+///
+/// Except the capability flags, which it carries *because* its tag is what
+/// authenticates them: the Hello that announced them crossed the wire
+/// before any key existed, so a flag that only lived there could be flipped
+/// by something sitting in the middle. Repeating them inside the sealed
+/// confirmation ties each claim to the key exchange it arrived with — a
+/// peer whose confirmed flags disagree with its announced ones is a
+/// handshake that was tampered with, and the Session fails rather than
+/// silently degrading.
 final class SessionConfirmMessage extends WireMessage {
-  const SessionConfirmMessage();
+  const SessionConfirmMessage({this.keepAlive, this.groups});
+
+  /// The keep-alive capability the sender actually holds, or null when the
+  /// sender predates carrying it — an old peer's empty confirmation is
+  /// accepted as it always was.
+  final bool? keepAlive;
+
+  /// The groups capability the sender actually holds, or null likewise.
+  final bool? groups;
 
   @override
   String get type => 'confirm';
 
   @override
-  Map<String, Object?> toJson() => const {};
+  Map<String, Object?> toJson() => {
+    if (keepAlive != null) 'ka': keepAlive,
+    if (groups != null) 'gc': groups,
+  };
 
   static SessionConfirmMessage fromJson(Map<String, Object?> json) =>
-      const SessionConfirmMessage();
+      SessionConfirmMessage(
+        keepAlive: json['ka'] is bool ? json['ka'] as bool : null,
+        groups: json['gc'] is bool ? json['gc'] as bool : null,
+      );
 }
 
 /// Carries a Device's Owner public key into a Pairing, signed, along with the

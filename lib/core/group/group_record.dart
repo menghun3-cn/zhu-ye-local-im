@@ -1,6 +1,16 @@
 import 'dart:convert';
 
+import '../identity/device_descriptor.dart';
 import '../identity/fingerprint.dart';
+
+/// The most members one group may hold.
+///
+/// A bound, not a product decision: every management operation and every
+/// chat envelope repeats the roster or the mention list, and an unbounded
+/// one is a memory and bandwidth bill a paired Device could run up. Sixty-
+/// four is far past any chat a person runs and far below anything that
+/// could hurt.
+const int kMaxGroupMembers = 64;
 
 /// The key a group conversation is stored and addressed under.
 ///
@@ -99,7 +109,7 @@ final class GroupRecord {
     }
     return GroupRecord(
       id: _string(json, 'id'),
-      name: _string(json, 'name'),
+      name: DeviceDescriptor.sanitiseAlias(_string(json, 'name')),
       creator: Fingerprint(_string(json, 'creator')),
       members: {
         for (final member in rawMembers)
@@ -161,7 +171,16 @@ enum GroupEventKind {
   remove('remove'),
 
   /// The group was dissolved.
-  dissolve('dissolve');
+  dissolve('dissolve'),
+
+  /// A member left of its own accord.
+  ///
+  /// The one management operation whose actor is not the creator: a member
+  /// removing *itself* changes nothing about anyone else's rights, so it is
+  /// the one roster change a non-creator may announce. Receivers verify it
+  /// is exactly that — actor out, everyone else unchanged — and nothing
+  /// more.
+  leave('leave');
 
   const GroupEventKind(this.wireName);
 
@@ -306,26 +325,52 @@ final class GroupOp {
     if (json['v'] != 1) return null;
     try {
       final rawMembers = json['members'];
-      if (rawMembers is! List) return null;
+      if (rawMembers is! List || rawMembers.length > kMaxGroupMembers) {
+        return null;
+      }
       final event = GroupEvent.fromJson(json['event']);
       if (event == null) return null;
+      final groupId = _requiredString(json, 'g');
+      final eventId = _requiredString(json, 'oid');
+      final seq = _requiredInt(json, 'seq');
+      if (!_isGroupId(groupId) || !_isMessageId(eventId) || seq < 1) {
+        return null;
+      }
       return GroupOp(
-        groupId: _requiredString(json, 'g'),
-        seq: _requiredInt(json, 'seq'),
-        name: _requiredString(json, 'name'),
+        groupId: groupId,
+        seq: seq,
+        name: DeviceDescriptor.sanitiseAlias(_requiredString(json, 'name')),
         members: {
           for (final member in rawMembers)
             Fingerprint(_asString(member, 'members[]')),
         },
         dissolved: json['dissolved'] == true,
         actor: Fingerprint(_requiredString(json, 'actor')),
-        eventId: _requiredString(json, 'oid'),
+        eventId: eventId,
         event: event,
       );
     } on Object {
       return null;
     }
   }
+
+  /// Whether [value] is a group id this build minted: 32 lowercase hex.
+  ///
+  /// Checked on the way in rather than trusted, because the id is half of
+  /// every conversation key and handle built from it — a peer that could
+  /// name an arbitrary string there could aim records at keys that are not
+  /// its to write.
+  static bool _isGroupId(String value) =>
+      value.length == 32 && RegExp(r'^[0-9a-f]+$').hasMatch(value);
+
+  /// Whether [value] is an id a sender minted: hex, bounded.
+  ///
+  /// The same alphabet [_newUnsentId] draws from, so a forged id cannot
+  /// carry the separators a handle is built with.
+  static bool _isMessageId(String value) =>
+      value.isNotEmpty &&
+      value.length <= 64 &&
+      RegExp(r'^[0-9a-zA-Z_-]+$').hasMatch(value);
 
   static String _requiredString(Map<String, Object?> json, String key) {
     final value = json[key];

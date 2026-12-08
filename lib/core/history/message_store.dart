@@ -280,7 +280,10 @@ Future<StoredConversation> loadConversation(MessageStore store) async {
   final groups = <GroupRecord>[
     if (rawGroups != null)
       for (final entry in _list(rawGroups, 'groups'))
-        GroupRecord.fromJson(_object(entry, 'groups')),
+        // A corrupt entry is dropped rather than failing the whole history,
+        // the same rule the outbox follows: losing one group is a smaller
+        // wrong than losing every message ever sent.
+        ?_groupRecordOrNull(entry),
   ];
   final rawOutbox = json['groupOutbox'];
   final groupOutbox = <GroupPendingMessage>[
@@ -350,6 +353,15 @@ Future<void> saveMessages(List<MessageRecord> messages, MessageStore store) {
     StoredConversation(messages: messages, reading: ConversationReading()),
     store,
   );
+}
+
+/// One group entry, or null when it does not decode — see the call site.
+GroupRecord? _groupRecordOrNull(Object? entry) {
+  try {
+    return GroupRecord.fromJson(_object(entry, 'groups'));
+  } on Object {
+    return null;
+  }
 }
 
 Map<String, Object?> _object(Object? value, String key) {

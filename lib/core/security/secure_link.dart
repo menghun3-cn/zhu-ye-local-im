@@ -242,7 +242,14 @@ final class SecureLink {
     // confirmation is what turns "the keys were derived" into "the peer holds
     // the same Pairing Secret".
     try {
-      await link._confirm(iterator, timeout, role);
+      await link._confirm(
+        iterator,
+        timeout,
+        role,
+        theirs,
+        keepAlive: keepAlive,
+        groups: groups,
+      );
     } on HandshakeException {
       // Tear the transport down rather than leaving it open: a peer whose keys
       // do not match ours has no reason to keep waiting, and a half-dead
@@ -270,19 +277,28 @@ final class SecureLink {
     StreamIterator<Frame> iterator,
     Duration timeout,
     LinkRole role,
-  ) async {
+    PeerHandshake theirs, {
+    required bool keepAlive,
+    required bool groups,
+  }) async {
+    // The confirmation repeats this side's capability flags inside the
+    // sealed record: what the peer compares them against is what *it* was
+    // told in the clear, so a flag flipped in between fails the handshake
+    // here rather than degrading a Session nobody notices.
+    final confirm = SessionConfirmMessage(keepAlive: keepAlive, groups: groups);
     if (role == LinkRole.initiator) {
-      await send(const SessionConfirmMessage());
+      await send(confirm);
     }
-    await _awaitConfirm(iterator, timeout);
+    await _awaitConfirm(iterator, timeout, theirs);
     if (role == LinkRole.responder) {
-      await send(const SessionConfirmMessage());
+      await send(confirm);
     }
   }
 
   Future<void> _awaitConfirm(
     StreamIterator<Frame> iterator,
     Duration timeout,
+    PeerHandshake theirs,
   ) async {
     final bool hasNext;
     try {
@@ -325,6 +341,22 @@ final class SecureLink {
       throw HandshakeException(
         'expected a Session confirmation, got "${message.type}"',
       );
+    }
+    // A peer new enough to carry its flags must confirm the ones it
+    // announced: the Hello crossed before any key existed, so the sealed
+    // confirmation is the only place a flip shows. An old peer sends none
+    // and is held to the handshake it always had.
+    if (message.keepAlive != null || message.groups != null) {
+      final claimedKeepAlive = message.keepAlive ?? false;
+      final claimedGroups = message.groups ?? false;
+      if (claimedKeepAlive != theirs.keepAlive ||
+          claimedGroups != theirs.groups) {
+        throw HandshakeException(
+          'the peer confirmed different capabilities than it announced '
+          '(keepAlive $claimedKeepAlive vs ${theirs.keepAlive}, '
+          'groups $claimedGroups vs ${theirs.groups})',
+        );
+      }
     }
   }
 

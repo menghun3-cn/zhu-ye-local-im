@@ -8,15 +8,17 @@ Status: implemented
 
 ## Decision
 
-群组是 **Owner Group 花名册的一个命名子集**。不引入新的信任机制：每个成员本来就能与其他每个成员建立 Session，因此群消息就是一次扇出——对每个可达成员各发一个普通 Transfer——每个 Transfer 在 `PayloadKind.group` 的载荷里携带一个 `GroupChatEnvelope`（群 id、发送方生成的消息 id、内层 `PayloadKind`、内联正文、@提及列表）。管理操作（创建、改名、加人、移除、解散）以 `PayloadKind.groupCtl` Transfer 传输，正文是 `GroupOp`：一份带创建者递增 `seq` 的完整结果快照，每个成员只应用更新的快照即可收敛。两种 kind 都由 handshake 能力位门控（`PeerHandshake.groups`，wire 键 `gc`），与 `keepAlive` 同一模式，旧版本不会误解码。
+群组是 **Owner Group 花名册的一个命名子集**。不引入新的信任机制：每个成员本来就能与其他每个成员建立 Session，因此群消息就是一次扇出——对每个可达成员各发一个普通 Transfer——每个 Transfer 在 `PayloadKind.group` 的载荷里携带一个 `GroupChatEnvelope`（群 id、发送方生成的消息 id、内层 `PayloadKind`、内联正文、@提及列表）。管理操作（创建、改名、加人、移除、解散）以 `PayloadKind.groupCtl` Transfer 传输，正文是 `GroupOp`：一份带创建者递增 `seq` 的完整结果快照，每个成员只应用更新的快照即可收敛。两种 kind 都由 handshake 能力位门控（`PeerHandshake.groups`，wire 键 `gc`），与 `keepAlive` 同一模式，旧版本不会误解码。该位同时被密封：`SessionConfirmMessage` 携带 `keepAlive`/`groups`，`_confirm`/`_awaitConfirm` 在密封位与对端在 Hello 中通告的位不一致时判握手失败——中间人无法把 `gc` 静默降级为 false。太旧而不发送能力位的对端仍被接受，保持升级单向兼容。
 
-**管理操作仅限创建者。** 创建、改名、加人、移除、解散都只有创建者能做；普通成员只能聊天和 @。规则执行两道：管理 API 拒绝非创建者，`_applyGroupOp` 也会丢弃 actor 不是记录中创建者的操作。
+**管理操作仅限创建者。** 创建、改名、加人、移除、解散都只有创建者能做；普通成员只能聊天和 @。规则执行两道：管理 API 拒绝非创建者，`_applyGroupOp` 也会丢弃 actor 不是记录中创建者的操作。唯一的例外是 `leaveGroup`：任何非创建者成员都可以通告自己的离开，接收端只在操作 actor 等于已认证 peer、且花名册恰为旧花名册减去该 actor 时才接受（`_isMemberLeaveOp`）。
+
+**wire 上的成员边界。** 入站群消息只在发送者仍在花名册内且接收者也是成员时被接受；`mentions` 与花名册取交集并按正文复验，`groupId` 必须是本版本生成的 32 位 hex，花名册、envelope 与待发条目超过 `kMaxGroupMembers`（64）即拒绝。操作 actor 与 Session 已认证 peer 交叉校验，成员无法伪造创建者。
 
 **历史与标识。** 群消息作为普通 `MessageRecord` 持久化，键为 `groupMessageHandle(group, author, messageId)`；群消息的 `TransferView.peer` 是*作者*，`TransferView.group` 标识所属会话。未读数、已读水位、最后会话、清空/删除全部改为按字符串会话键（`peer.hex` 或 `g:<groupId>`，见 `groupConversationKey`）。
 
-**离线待发队列。** 没有可用 Session 的成员会得到一条 `GroupPendingMessage` 而不是 Transfer；Session 建立时 `_flushGroupOutbox` 投递欠下的条目，2 秒重连扫描还会重试刷写，因此一次瞬时发送失败不必等可能永远不来的重连。上限：每群 100 条不同消息、7 天 TTL、10 次刷写尝试；溢出或耗尽的发送会在群会话里留下一条 `sys:` 系统提示。新成员只能看到入群之后的消息；解散的群保留只读历史；被移除的成员也能得知自己被移除，因为 `_broadcastGroupOp` 同时通知*旧*花名册，且 `groupCtl` 待发条目不受会把更正本身静默掉的成员/解散裁剪规则约束。
+**离线待发队列。** 没有可用 Session 的成员——或发送的 `TransferOutcome` 不是 `TransferCompleted` 的成员——会得到一条 `GroupPendingMessage` 而不是孤零零的 Transfer；Session 建立时 `_flushGroupOutbox` 投递欠下的条目，2 秒重连扫描还会重试刷写，因此一次瞬时发送失败不必等可能永远不来的重连。`TransferRejected` 是终态，不重排。上限：每群 100 条不同消息、7 天 TTL、10 次刷写尝试；溢出或耗尽的发送会在群会话里留下一条 `sys:` 系统提示，排队中的视图用 `groupOwed` 报告仍未送达的成员副本数，部分扇出失败保持可见。新成员只能看到入群之后的消息；解散的群保留只读历史；被移除的成员也能得知自己被移除，因为 `_broadcastGroupOp` 同时通知*旧*花名册，且 `groupCtl` 待发条目不受会把更正本身静默掉的成员/解散裁剪规则约束。清空群会话只删除聊天条目——待发的 `groupCtl` 更正得以保留。
 
-**@提醒** 在输入框里以 `@alias` 形式键入，由 `mentionsInGroupText` 按各成员通告的名字解析；envelope 携带解析出的 Fingerprint，接收端标记 `mentionsMe`。
+**@提醒** 在输入框里以 `@alias` 形式键入，由 `mentionsInGroupText` 按各成员通告的名字解析；envelope 携带解析出的 Fingerprint，接收端标记 `mentionsMe`。匹配是整词的：`isMentionNameChar`/`mentionTokenRanges` 把 ASCII 词字符以及 CJK 汉字、假名、谚文视为名字字符，因此 `@小明。` 与 `@Alice` 能匹配，而 `mail@alice` 与 `@小明你好` 不能——输入框解析与气泡高亮共用同一组函数。
 
 ## Alternatives considered
 
@@ -35,5 +37,5 @@ Status: implemented
 
 ## Testing
 
-- `test/group/group_codec_test.dart`：envelope/op/待发消息的编解码往返与畸形输入拒绝、会话键助手。
-- `test/app/app_controller_test.dart` 的 `group chat` 组：三 Device 收敛、带 @标记的扇出与发送方单条折叠副本、经改名/移除/解散的创建者专属执行，以及经真实 loopback Session 的离线排队→重连投递路径。
+- `test/group/group_codec_test.dart`：envelope/op/待发消息的编解码往返与畸形输入拒绝（非法群 id、超限花名册、离开事件）、拉丁文与 CJK 混排的 @词边界用例、会话键助手。
+- `test/app/app_controller_test.dart` 的 `group chat` 组：三 Device 收敛、带 @标记的扇出与发送方单条折叠副本、经改名/移除/解散的创建者专属执行、成员离开收敛，以及经真实 loopback Session 的离线排队→重连投递路径。

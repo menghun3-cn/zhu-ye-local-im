@@ -1179,7 +1179,9 @@ class _GroupMembersDialogState extends State<_GroupMembersDialog> {
                       ),
                       trailing: manageable && member != self
                           ? IconButton(
-                              tooltip: l10n.groupRemoveMember,
+                              tooltip: l10n.groupRemoveMemberTooltip(
+                                describeGroupMember(member, controller),
+                              ),
                               icon: const Icon(Icons.person_remove_outlined),
                               onPressed: _busy
                                   ? null
@@ -1212,7 +1214,7 @@ class _GroupMembersDialogState extends State<_GroupMembersDialog> {
                         contentPadding: EdgeInsets.zero,
                         title: Text(peer.displayName),
                         trailing: IconButton(
-                          tooltip: l10n.groupAddMembers,
+                          tooltip: l10n.groupAddMemberTooltip(peer.displayName),
                           icon: const Icon(Icons.person_add_alt_outlined),
                           onPressed: _busy
                               ? null

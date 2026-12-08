@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../identity/fingerprint.dart';
 import '../protocol/messages.dart';
+import 'group_record.dart';
 
 /// One chat message inside a group, carried in a `group` Transfer's body.
 ///
@@ -98,10 +99,15 @@ final class GroupChatEnvelope {
       final body = json['b'];
       if (body != null && body is! String) return null;
       final mentions = _mentionsFrom(json['at']);
-      if (mentions == null) return null;
+      if (mentions == null || mentions.length > kMaxGroupMembers) {
+        return null;
+      }
+      final groupId = _requiredString(json, 'g');
+      final messageId = _requiredString(json, 'm');
+      if (!_isGroupId(groupId) || !_isMessageId(messageId)) return null;
       return GroupChatEnvelope(
-        groupId: _requiredString(json, 'g'),
-        messageId: _requiredString(json, 'm'),
+        groupId: groupId,
+        messageId: messageId,
         innerKind: inner,
         body: body as String? ?? '',
         mentions: mentions,
@@ -110,6 +116,16 @@ final class GroupChatEnvelope {
       return null;
     }
   }
+
+  /// Whether [value] is a group id this build minted: 32 lowercase hex.
+  static bool _isGroupId(String value) =>
+      value.length == 32 && RegExp(r'^[0-9a-f]+$').hasMatch(value);
+
+  /// Whether [value] is a sender-minted message id: bounded hex alphabet.
+  static bool _isMessageId(String value) =>
+      value.isNotEmpty &&
+      value.length <= 64 &&
+      RegExp(r'^[0-9a-zA-Z_-]+$').hasMatch(value);
 
   static String _requiredString(Map<String, Object?> json, String key) {
     final value = json[key];
@@ -120,6 +136,64 @@ final class GroupChatEnvelope {
   @override
   String toString() =>
       'GroupChatEnvelope($groupId, $messageId, ${innerKind.wireName})';
+}
+
+/// Whether [ch] can be part of a name an `@`-mention is written against.
+///
+/// The boundary rule for mention matching, shared by the controller that
+/// resolves mentions and the bubble that highlights them: ASCII word
+/// characters plus the scripts aliases are actually written in — CJK
+/// ideographs, kana, hangul — and nothing else. `。` ends a mention;
+/// `你` continues one.
+bool isMentionNameChar(String ch) {
+  if (ch.isEmpty) return false;
+  final code = ch.codeUnitAt(0);
+  return code == 0x5f ||
+      (code >= 0x30 && code <= 0x39) ||
+      (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a) ||
+      // Hiragana, katakana and the CJK iteration marks.
+      (code >= 0x3040 && code <= 0x30ff) ||
+      code == 0x3005 ||
+      code == 0x3007 ||
+      // CJK unified ideographs, extension A, and compatibility ideographs.
+      (code >= 0x3400 && code <= 0x4dbf) ||
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      // Hangul syllables and jamo.
+      (code >= 0xac00 && code <= 0xd7af) ||
+      (code >= 0x1100 && code <= 0x11ff);
+}
+
+/// The ranges of whole-token `@`[name] occurrences inside [text], for every
+/// name in [names].
+///
+/// The same rule the controller's mention resolution uses, so what the
+/// composer counted as a mention is what a bubble highlights: a token only
+/// counts when the characters on both of its sides cannot be part of a
+/// name. Ranges may overlap when one name is a prefix of another — callers
+/// that draw them sort and de-duplicate.
+List<({int start, int end})> mentionTokenRanges(
+  String text,
+  Iterable<String> names,
+) {
+  final ranges = <({int start, int end})>[];
+  for (final name in names) {
+    if (name.isEmpty) continue;
+    final token = '@$name';
+    var index = text.indexOf(token);
+    while (index >= 0) {
+      final before = index == 0 ? '' : text[index - 1];
+      final afterIndex = index + token.length;
+      final after = afterIndex >= text.length ? '' : text[afterIndex];
+      if (!isMentionNameChar(before) && !isMentionNameChar(after)) {
+        ranges.add((start: index, end: afterIndex));
+      }
+      index = text.indexOf(token, index + 1);
+    }
+  }
+  ranges.sort((a, b) => a.start.compareTo(b.start));
+  return ranges;
 }
 
 /// A group message waiting for a member that is not reachable yet.
@@ -247,7 +321,9 @@ final class GroupPendingMessage {
       final rawMentions = map['at'];
       final mentions = <Fingerprint>{};
       if (rawMentions != null) {
-        if (rawMentions is! List) return null;
+        if (rawMentions is! List || rawMentions.length > kMaxGroupMembers) {
+          return null;
+        }
         for (final entry in rawMentions) {
           if (entry is! String) return null;
           mentions.add(Fingerprint(entry));
@@ -262,9 +338,15 @@ final class GroupPendingMessage {
           names.add(entry);
         }
       }
+      final groupId = _string(map, 'g');
+      final messageId = _string(map, 'm');
+      if (!GroupChatEnvelope._isGroupId(groupId) ||
+          !GroupChatEnvelope._isMessageId(messageId)) {
+        return null;
+      }
       return GroupPendingMessage(
-        groupId: _string(map, 'g'),
-        messageId: _string(map, 'm'),
+        groupId: groupId,
+        messageId: messageId,
         peer: Fingerprint(_string(map, 'p')),
         kind: kind,
         innerKind: innerKind,

@@ -327,6 +327,9 @@ String? describeGroupSystemMessage(
       describeGroupMember(op.event.member ?? op.actor, controller),
     ),
     GroupEventKind.dissolve => l10n.groupEventDissolve,
+    GroupEventKind.leave => l10n.groupEventLeave(
+      describeGroupMember(op.event.member ?? op.actor, controller),
+    ),
   };
 }
 

@@ -2180,8 +2180,9 @@ void main() {
 
       // A refusal is an ending too, so this one *is* remembered — which is the
       // other half of the rule: what is not remembered is a question still
-      // waiting for an answer, not every Transfer that went wrong.
-      expect(await loadMessages(kept), isNotEmpty);
+      // waiting for an answer, not every Transfer that went wrong. The write
+      // is coalesced behind a short debounce, so the file is polled.
+      expect(await remembered((messages) => messages.isNotEmpty), isNotEmpty);
     });
 
     test('a message deleted while it was still moving stays deleted', () async {
@@ -2997,8 +2998,7 @@ void main() {
         if (DateTime.now().isAfter(deadline)) {
           fail('Alice to hold a Session with each member');
         }
-        if (DateTime.now().difference(lastNudge) >
-            const Duration(seconds: 2)) {
+        if (DateTime.now().difference(lastNudge) > const Duration(seconds: 2)) {
           lastNudge = DateTime.now();
           for (final member in [bob, carol]) {
             try {
@@ -3276,5 +3276,45 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
     }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+      'a member leaves and the roster converges without the creator',
+      () async {
+        final (alice, bob, carol) = await trio();
+        final record = await alice.controller.createGroup(
+          name: 'Team',
+          members: {bob.fingerprint, carol.fingerprint},
+        );
+        await until(
+          () =>
+              groupOn(bob, record.id) != null &&
+              groupOn(carol, record.id) != null,
+          description: 'the group to reach every member',
+          timeout: const Duration(seconds: 25),
+        );
+
+        await bob.controller.leaveGroup(record.id);
+        await until(
+          () =>
+              groupOn(alice, record.id)?.memberCount == 2 &&
+              groupOn(carol, record.id)?.memberCount == 2,
+          description: 'the leave to reach the remaining members',
+          timeout: const Duration(seconds: 25),
+        );
+        // Bob keeps the record for its history but it is no longer a member.
+        final bobGroup = groupOn(bob, record.id);
+        expect(bobGroup, isNull);
+        expect(
+          () => bob.controller.sendGroupText(record.id, 'still here?'),
+          throwsA(isA<AppStateException>()),
+        );
+        // The creator cannot leave by leaving — that is what dissolve is for.
+        await expectLater(
+          alice.controller.leaveGroup(record.id),
+          throwsA(isA<ArgumentError>()),
+        );
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
   });
 }

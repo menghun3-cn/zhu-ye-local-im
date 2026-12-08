@@ -4,6 +4,7 @@ import '../app/app.dart';
 import '../core/core.dart';
 import 'controller_scope.dart';
 import 'dialogs.dart';
+import 'feedback.dart';
 import 'l10n/generated/app_localizations.dart';
 
 /// The three-dot menu shared by the compact conversation header and the
@@ -142,6 +143,9 @@ class GroupConversationMenuButton extends StatelessWidget {
       itemBuilder: (context) {
         final l10n = AppLocalizations.of(context);
         final manageable = group != null && group.isCreator && !group.dissolved;
+        // Leaving is the member's own exit: the creator's is dissolving,
+        // which is why the two never appear together.
+        final canLeave = group != null && !group.isCreator && !group.dissolved;
         return [
           if (manageable) ...[
             PopupMenuItem(
@@ -157,6 +161,11 @@ class GroupConversationMenuButton extends StatelessWidget {
               child: Text(l10n.groupDissolve),
             ),
           ],
+          if (canLeave)
+            PopupMenuItem(
+              value: _GroupAction.leave,
+              child: Text(l10n.groupLeave),
+            ),
           PopupMenuItem(
             value: _GroupAction.clearConversation,
             child: Text(l10n.clearConversation),
@@ -211,8 +220,30 @@ class GroupConversationMenuButton extends StatelessWidget {
             ],
           ),
         );
-        if (confirmed == true) {
-          await controller.dissolveGroup(groupId);
+        if (confirmed == true && context.mounted) {
+          await guarded(context, () => controller.dissolveGroup(groupId));
+        }
+        return;
+      case _GroupAction.leave:
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(l10n.groupLeaveConfirmTitle),
+            content: Text(l10n.groupLeaveConfirmBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(l10n.groupLeaveConfirmAction),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true && context.mounted) {
+          await guarded(context, () => controller.leaveGroup(groupId));
         }
         return;
       case _GroupAction.clearConversation:
@@ -233,8 +264,11 @@ class GroupConversationMenuButton extends StatelessWidget {
             ],
           ),
         );
-        if (confirmed == true) {
-          await controller.clearGroupConversation(groupId);
+        if (confirmed == true && context.mounted) {
+          await guarded(
+            context,
+            () => controller.clearGroupConversation(groupId),
+          );
         }
         return;
       case _GroupAction.delete:
@@ -255,12 +289,22 @@ class GroupConversationMenuButton extends StatelessWidget {
             ],
           ),
         );
-        if (confirmed == true) {
-          await controller.deleteGroupConversation(groupId);
+        if (confirmed == true && context.mounted) {
+          await guarded(
+            context,
+            () => controller.deleteGroupConversation(groupId),
+          );
         }
         return;
     }
   }
 }
 
-enum _GroupAction { rename, manageMembers, dissolve, clearConversation, delete }
+enum _GroupAction {
+  rename,
+  manageMembers,
+  dissolve,
+  leave,
+  clearConversation,
+  delete,
+}

@@ -466,9 +466,7 @@ class _ConversationsPageState extends State<ConversationsPage> {
     final group = entry.group!;
     return _PaneHeader(
       title: group.name,
-      subtitle: group.dissolved
-          ? '${l10n.groupMembersSummary(group.memberCount, group.onlineCount)} · ${l10n.groupDissolvedBadge}'
-          : l10n.groupMembersSummary(group.memberCount, group.onlineCount),
+      subtitle: l10n.groupMembersSummary(group.memberCount, group.onlineCount),
       group: group,
       statusLabel: group.dissolved ? l10n.groupDissolvedBadge : null,
       onBack: onBack,

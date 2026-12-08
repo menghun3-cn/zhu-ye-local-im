@@ -3766,7 +3766,7 @@ abstract class AppLocalizations {
   /// No description provided for @groupMembersSummary.
   ///
   /// In en, this message translates to:
-  /// **'{total} Devices · {online} online'**
+  /// **'{total, plural, =1{1 Device} other{{total} Devices}} · {online} online'**
   String groupMembersSummary(int total, int online);
 
   /// No description provided for @groupDissolvedBadge.
@@ -3829,6 +3829,30 @@ abstract class AppLocalizations {
   /// **'Dissolve'**
   String get groupDissolveConfirmAction;
 
+  /// No description provided for @groupLeave.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave group'**
+  String get groupLeave;
+
+  /// No description provided for @groupLeaveConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave this group?'**
+  String get groupLeaveConfirmTitle;
+
+  /// No description provided for @groupLeaveConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'You stop receiving this group\'s messages and can no longer send to it. The creator can add you back.'**
+  String get groupLeaveConfirmBody;
+
+  /// No description provided for @groupLeaveConfirmAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave'**
+  String get groupLeaveConfirmAction;
+
   /// No description provided for @deleteGroupConfirmTitle.
   ///
   /// In en, this message translates to:
@@ -3871,6 +3895,12 @@ abstract class AppLocalizations {
   /// **'Group dissolved'**
   String get groupEventDissolve;
 
+  /// No description provided for @groupEventLeave.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} left'**
+  String groupEventLeave(String name);
+
   /// No description provided for @sysQueueFull.
   ///
   /// In en, this message translates to:
@@ -3895,6 +3925,12 @@ abstract class AppLocalizations {
   /// **'Waiting for a member to come online'**
   String get messageGroupQueuedHint;
 
+  /// No description provided for @groupOwedMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Reaching 1 more member} other{Reaching {count} more members}}'**
+  String groupOwedMembers(int count);
+
   /// No description provided for @mentionedYou.
   ///
   /// In en, this message translates to:
@@ -3918,6 +3954,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Remove {name} from the group?'**
   String groupMemberRemoveConfirm(String name);
+
+  /// No description provided for @groupRemoveMemberTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name} from the group'**
+  String groupRemoveMemberTooltip(String name);
+
+  /// No description provided for @groupAddMemberTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Add {name} to the group'**
+  String groupAddMemberTooltip(String name);
 }
 
 class _AppLocalizationsDelegate

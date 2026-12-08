@@ -872,7 +872,7 @@
   "groupNoMembers": "Pick at least one other Device.",
   "groupNoCandidates": "No other Devices are in your Owner Group yet.",
   "groupCreate": "Create",
-  "groupMembersSummary": "{total} Devices · {online} online",
+  "groupMembersSummary": "{total, plural, =1{1 Device} other{{total} Devices}} · {online} online",
   "@groupMembersSummary": {
     "placeholders": {
       "total": { "type": "int" },
@@ -889,6 +889,10 @@
   "groupDissolveConfirmTitle": "Dissolve this group?",
   "groupDissolveConfirmBody": "The group ends for every member. Its history stays readable on each Device, and nothing more can be sent.",
   "groupDissolveConfirmAction": "Dissolve",
+  "groupLeave": "Leave group",
+  "groupLeaveConfirmTitle": "Leave this group?",
+  "groupLeaveConfirmBody": "You stop receiving this group's messages and can no longer send to it. The creator can add you back.",
+  "groupLeaveConfirmAction": "Leave",
   "deleteGroupConfirmTitle": "Delete this group?",
   "deleteGroupConfirmBody": "The group and its history are removed from this Device only. Other members keep theirs.",
   "groupEventCreate": "Group created",
@@ -902,15 +906,31 @@
     "placeholders": { "name": { "type": "String" } }
   },
   "groupEventDissolve": "Group dissolved",
+  "groupEventLeave": "{name} left",
+  "@groupEventLeave": {
+    "placeholders": { "name": { "type": "String" } }
+  },
   "sysQueueFull": "Some queued messages were dropped — too many were waiting to be sent.",
   "sysSendFailed": "A queued message could not be delivered.",
   "messageGroupQueued": "Queued",
   "messageGroupQueuedHint": "Waiting for a member to come online",
+  "groupOwedMembers": "{count, plural, =1{Reaching 1 more member} other{Reaching {count} more members}}",
+  "@groupOwedMembers": {
+    "placeholders": { "count": { "type": "int" } }
+  },
   "mentionedYou": "Mentioned you",
   "groupMembersTitle": "Members",
   "groupMemberSelf": "this Device",
   "groupMemberRemoveConfirm": "Remove {name} from the group?",
   "@groupMemberRemoveConfirm": {
+    "placeholders": { "name": { "type": "String" } }
+  },
+  "groupRemoveMemberTooltip": "Remove {name} from the group",
+  "@groupRemoveMemberTooltip": {
+    "placeholders": { "name": { "type": "String" } }
+  },
+  "groupAddMemberTooltip": "Add {name} to the group",
+  "@groupAddMemberTooltip": {
     "placeholders": { "name": { "type": "String" } }
   }
 }

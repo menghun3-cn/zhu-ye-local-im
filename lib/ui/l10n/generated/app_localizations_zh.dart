@@ -2047,7 +2047,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String groupMembersSummary(int total, int online) {
-    return '$total 台设备 · $online 台在线';
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: '$total 台设备',
+    );
+    return '$_temp0 · $online 台在线';
   }
 
   @override
@@ -2081,6 +2086,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get groupDissolveConfirmAction => '解散';
 
   @override
+  String get groupLeave => '退出群聊';
+
+  @override
+  String get groupLeaveConfirmTitle => '退出群聊？';
+
+  @override
+  String get groupLeaveConfirmBody => '退出后将不再收到群聊消息，也不能再发送。创建者可以将你重新加入。';
+
+  @override
+  String get groupLeaveConfirmAction => '退出';
+
+  @override
   String get deleteGroupConfirmTitle => '删除群聊？';
 
   @override
@@ -2106,6 +2123,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get groupEventDissolve => '群聊已解散';
 
   @override
+  String groupEventLeave(String name) {
+    return '$name 已退出群聊';
+  }
+
+  @override
   String get sysQueueFull => '部分排队消息已丢弃——等待发送的消息过多。';
 
   @override
@@ -2116,6 +2138,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messageGroupQueuedHint => '等待成员上线后发送';
+
+  @override
+  String groupOwedMembers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '正在送达给其余 $count 位成员',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get mentionedYou => '提到了你';
@@ -2129,5 +2161,15 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String groupMemberRemoveConfirm(String name) {
     return '将 $name 移出群聊？';
+  }
+
+  @override
+  String groupRemoveMemberTooltip(String name) {
+    return '将 $name 移出群聊';
+  }
+
+  @override
+  String groupAddMemberTooltip(String name) {
+    return '将 $name 加入群聊';
   }
 }

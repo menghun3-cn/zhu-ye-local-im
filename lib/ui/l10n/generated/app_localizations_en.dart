@@ -2140,7 +2140,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String groupMembersSummary(int total, int online) {
-    return '$total Devices · $online online';
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: '$total Devices',
+      one: '1 Device',
+    );
+    return '$_temp0 · $online online';
   }
 
   @override
@@ -2176,6 +2182,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get groupDissolveConfirmAction => 'Dissolve';
 
   @override
+  String get groupLeave => 'Leave group';
+
+  @override
+  String get groupLeaveConfirmTitle => 'Leave this group?';
+
+  @override
+  String get groupLeaveConfirmBody =>
+      'You stop receiving this group\'s messages and can no longer send to it. The creator can add you back.';
+
+  @override
+  String get groupLeaveConfirmAction => 'Leave';
+
+  @override
   String get deleteGroupConfirmTitle => 'Delete this group?';
 
   @override
@@ -2202,6 +2221,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get groupEventDissolve => 'Group dissolved';
 
   @override
+  String groupEventLeave(String name) {
+    return '$name left';
+  }
+
+  @override
   String get sysQueueFull =>
       'Some queued messages were dropped — too many were waiting to be sent.';
 
@@ -2215,6 +2239,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageGroupQueuedHint => 'Waiting for a member to come online';
 
   @override
+  String groupOwedMembers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Reaching $count more members',
+      one: 'Reaching 1 more member',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get mentionedYou => 'Mentioned you';
 
   @override
@@ -2226,5 +2261,15 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String groupMemberRemoveConfirm(String name) {
     return 'Remove $name from the group?';
+  }
+
+  @override
+  String groupRemoveMemberTooltip(String name) {
+    return 'Remove $name from the group';
+  }
+
+  @override
+  String groupAddMemberTooltip(String name) {
+    return 'Add $name to the group';
   }
 }

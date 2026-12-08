@@ -25,8 +25,12 @@ String messageHandle(Fingerprint peer, String id) => '${peer.hex}\u0000$id';
 /// nor tell a resend apart from a second message. What does name it is the
 /// triple the sender minted once: the group, the author's Fingerprint, and
 /// the message id. [peer] on a group record is that author.
+///
+/// NUL-separated like [messageHandle]: the wire decoders only pass ids in a
+/// bounded alphabet, so no component can carry the separator and two
+/// different triples cannot build one handle.
 String groupMessageHandle(String group, Fingerprint author, String id) =>
-    'g:$group ${author.hex} $id';
+    'g:$group\u0000${author.hex}\u0000$id';
 
 /// One message in one conversation, as it is remembered once it has ended.
 ///

@@ -64,7 +64,7 @@ void main() {
     final member = _fp('member');
 
     GroupOp op({int seq = 2, bool dissolved = false}) => GroupOp(
-      groupId: 'cafebabe',
+      groupId: '0123456789abcdef0123456789abcdef',
       seq: seq,
       name: 'renamed',
       members: {actor, member},
@@ -77,7 +77,7 @@ void main() {
     test('round-trips through encode/tryDecode', () {
       final back = GroupOp.tryDecode(op(dissolved: true).encode());
       expect(back, isNotNull);
-      expect(back!.groupId, 'cafebabe');
+      expect(back!.groupId, '0123456789abcdef0123456789abcdef');
       expect(back.seq, 2);
       expect(back.name, 'renamed');
       expect(back.members, {actor, member});
@@ -112,13 +112,57 @@ void main() {
         isNull,
       );
     });
+
+    test('carries a leave event whose actor is not the creator', () {
+      final leaver = _fp('leaver');
+      final leave = GroupOp(
+        groupId: '0123456789abcdef0123456789abcdef',
+        seq: 3,
+        name: 'crew',
+        members: {actor},
+        dissolved: false,
+        actor: leaver,
+        eventId: 'evt-leave',
+        event: const GroupEvent(kind: GroupEventKind.leave),
+      );
+      final back = GroupOp.tryDecode(leave.encode());
+      expect(back, isNotNull);
+      expect(back!.event.kind, GroupEventKind.leave);
+      expect(back.actor, leaver);
+      expect(back.members, {actor});
+    });
+
+    test('refuses a group id that is not 32 lowercase hex', () {
+      for (final bad in ['xyz', 'A' * 32, 'g:abc', '${'a' * 31} ', 'a' * 33]) {
+        expect(
+          GroupOp.tryDecode(jsonEncode({...op().toJson(), 'g': bad})),
+          isNull,
+          reason: '"$bad" must not decode',
+        );
+      }
+    });
+
+    test('refuses a roster past the member bound', () {
+      final oversized = {
+        for (var i = 0; i < kMaxGroupMembers + 1; i++) _fp('m$i'),
+      };
+      expect(
+        GroupOp.tryDecode(
+          jsonEncode({
+            ...op().toJson(),
+            'members': [for (final m in oversized) m.hex],
+          }),
+        ),
+        isNull,
+      );
+    });
   });
 
   group('GroupChatEnvelope', () {
     final mentioned = _fp('mentioned');
 
     GroupChatEnvelope envelope() => GroupChatEnvelope(
-      groupId: 'feedface',
+      groupId: 'fedcba9876543210fedcba9876543210',
       messageId: 'msg-1',
       innerKind: PayloadKind.text,
       body: 'hello group',
@@ -128,7 +172,7 @@ void main() {
     test('round-trips through encode/tryDecode', () {
       final back = GroupChatEnvelope.tryDecode(envelope().encode());
       expect(back, isNotNull);
-      expect(back!.groupId, 'feedface');
+      expect(back!.groupId, 'fedcba9876543210fedcba9876543210');
       expect(back.messageId, 'msg-1');
       expect(back.innerKind, PayloadKind.text);
       expect(back.body, 'hello group');
@@ -142,7 +186,7 @@ void main() {
         PayloadKind.clipboard,
       ]) {
         final nested = GroupChatEnvelope(
-          groupId: 'g',
+          groupId: '0123456789abcdef0123456789abcdef',
           messageId: 'm',
           innerKind: kind,
           body: 'x',
@@ -180,12 +224,44 @@ void main() {
     });
   });
 
+  group('mentionTokenRanges', () {
+    test('matches whole names across latin and CJK text', () {
+      final ranges = mentionTokenRanges('@小明。看 @Alice 和 @小明你好', [
+        '小明',
+        'Alice',
+      ]);
+      // "@小明。" ends at the ideographic full stop; "@小明你好" does not
+      // count because the name continues; "@Alice" does.
+      expect(ranges, hasLength(2));
+      expect(ranges.first.start, 0);
+      expect(ranges.first.end, '@小明'.length);
+      expect(ranges.last.start, '@小明。看 '.length);
+    });
+
+    test('does not match inside another token or an email address', () {
+      final ranges = mentionTokenRanges('mail@alice @bob @bobby', [
+        'alice',
+        'bob',
+      ]);
+      // "mail@alice" has a name character before the @; "@bob" inside
+      // "@bobby" has a name character after the name.
+      expect(ranges, hasLength(1));
+      expect(ranges.single.start, 'mail@alice '.length);
+      expect(ranges.single.end, 'mail@alice @bob'.length);
+    });
+
+    test('hangul and kana names behave like ideographs', () {
+      final ranges = mentionTokenRanges('@김철수 안녕 @たなか。', ['김철수', 'たなか']);
+      expect(ranges, hasLength(2));
+    });
+  });
+
   group('GroupPendingMessage', () {
     final peer = _fp('peer');
     final mentioned = _fp('mentioned');
 
     GroupPendingMessage chat() => GroupPendingMessage(
-      groupId: 'abc123',
+      groupId: 'abc123abc123abc123abc123abc123ab',
       messageId: 'm-1',
       peer: peer,
       kind: PayloadKind.group,
@@ -196,7 +272,7 @@ void main() {
     );
 
     GroupPendingMessage ctl() => GroupPendingMessage(
-      groupId: 'abc123',
+      groupId: 'abc123abc123abc123abc123abc123ab',
       messageId: 'op-1',
       peer: peer,
       kind: PayloadKind.groupCtl,
@@ -208,7 +284,7 @@ void main() {
     test('round-trips a chat entry', () {
       final back = GroupPendingMessage.tryDecode(chat().toJson());
       expect(back, isNotNull);
-      expect(back!.groupId, 'abc123');
+      expect(back!.groupId, 'abc123abc123abc123abc123abc123ab');
       expect(back.messageId, 'm-1');
       expect(back.peer, peer);
       expect(back.kind, PayloadKind.group);
@@ -230,7 +306,7 @@ void main() {
 
     test('round-trips a file entry', () {
       final entry = GroupPendingMessage(
-        groupId: 'g',
+        groupId: '0123456789abcdef0123456789abcdef',
         messageId: 'm',
         peer: peer,
         kind: PayloadKind.group,

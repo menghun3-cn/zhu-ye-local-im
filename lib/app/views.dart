@@ -239,6 +239,7 @@ final class TransferView {
     this.mentions = const [],
     this.mentionsMe = false,
     this.groupQueued = false,
+    this.groupOwed = 0,
   });
 
   /// The Transfer's id, unique within the Session it belongs to.
@@ -281,6 +282,17 @@ final class TransferView {
   /// an unsent draft carries, but it is not a draft: there is no resend for
   /// the user to press, because the queue retries on its own.
   final bool groupQueued;
+
+  /// How many member copies of this group message are still owed.
+  ///
+  /// A group message is one message however many members it goes to, and
+  /// the outbox keeps a copy per unreachable member. Once the first copy
+  /// lands the message itself is real — but "sent" is only half the truth
+  /// while copies are still owed, so this counts them: zero means every
+  /// member has it or refused it, a positive number is what a "still
+  /// reaching N members" marker is drawn from. Always zero for a direct
+  /// conversation, which has exactly one recipient.
+  final int groupOwed;
 
   /// When this Transfer entered the conversation.
   ///

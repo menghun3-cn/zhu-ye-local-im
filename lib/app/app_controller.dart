@@ -561,7 +561,14 @@ final class LocalTransferController {
     if (roster.isEmpty) {
       throw ArgumentError.value(members, 'members', 'no groupable members');
     }
-    final trimmed = name.trim();
+    if (roster.length + 1 > kMaxGroupMembers) {
+      throw ArgumentError.value(
+        members,
+        'members',
+        'a group holds at most $kMaxGroupMembers members',
+      );
+    }
+    final trimmed = DeviceDescriptor.sanitiseAlias(name);
     if (trimmed.isEmpty) {
       throw ArgumentError.value(name, 'name', 'a group needs a name');
     }
@@ -630,6 +637,44 @@ final class LocalTransferController {
   /// is nobody left to owe them to.
   Future<void> dissolveGroup(String groupId) =>
       _changeGroup(groupId, dissolved: true, event: GroupEventKind.dissolve);
+
+  /// Leaves [groupId]. Any member may — except the creator, whose leaving
+  /// is what dissolving is for.
+  ///
+  /// The one management operation a non-creator may announce: the actor is
+  /// the member itself, and receivers verify the roster is exactly the old
+  /// one minus the actor before believing it. This Device keeps the record
+  /// and its history like a member the creator removed — the row simply
+  /// stops being a conversation it can write to.
+  Future<void> leaveGroup(String groupId) async {
+    final record = _groups[groupId];
+    final self = _requireLocal().profile.self;
+    if (record == null || record.dissolved || !record.members.contains(self)) {
+      throw AppStateException(AppRefusal.groupUnavailable, groupId);
+    }
+    if (record.creator == self) {
+      throw ArgumentError.value(
+        groupId,
+        'groupId',
+        'the creator leaves by dissolving the group',
+      );
+    }
+    final roster = {...record.members}..remove(self);
+    final op = GroupOp(
+      groupId: groupId,
+      seq: record.seq + 1,
+      name: record.name,
+      members: roster,
+      dissolved: false,
+      actor: self,
+      eventId: _newUnsentId(),
+      event: const GroupEvent(kind: GroupEventKind.leave),
+    );
+    _applyGroupOp(op, self);
+    await _broadcastGroupOp(op);
+    _notify();
+    await _persistHistory();
+  }
 
   /// Sends [text] to every member of [groupId].
   ///
@@ -720,7 +765,14 @@ final class LocalTransferController {
     }
     _transfers.removeWhere((tracked) => tracked.group == groupId);
     _history.removeWhere((record) => record.group == groupId);
-    _groupOutbox.removeWhere((entry) => entry.groupId == groupId);
+    // Chat copies are owed to nobody once the conversation is cleared, but a
+    // management operation still is: a pending remove or dissolve is the
+    // correction a member who was offline when it was issued is still owed,
+    // and dropping it here would leave that member believing a group this
+    // Device has already ended. The prune keeps the same exemption.
+    _groupOutbox.removeWhere(
+      (entry) => entry.groupId == groupId && entry.kind != PayloadKind.groupCtl,
+    );
     _reading.forgetKey(groupConversationKey(groupId));
     _notify();
     await _persistHistory();
@@ -796,8 +848,10 @@ final class LocalTransferController {
   ///
   /// A substring test is not enough: `@Al` must not fire inside `@Alice`,
   /// and `mail@alice` is an address, not a mention. The boundaries are the
-  /// characters a name can be made of — ASCII word characters and anything
-  /// non-ASCII, so a CJK alias is bounded the same way a Latin one is.
+  /// characters a name can be made of — ASCII word characters and the
+  /// scripts aliases are actually written in (CJK ideographs, kana, hangul)
+  /// — so `@小明。` matches while `@小明你好` does not: `。` is punctuation,
+  /// `你` is a name character.
   static bool _mentionsName(String text, String name) {
     if (name.isEmpty) return false;
     final token = '@$name';
@@ -806,22 +860,12 @@ final class LocalTransferController {
       final before = index == 0 ? '' : text[index - 1];
       final afterIndex = index + token.length;
       final after = afterIndex >= text.length ? '' : text[afterIndex];
-      if (!_isMentionNameChar(before) && !_isMentionNameChar(after)) {
+      if (!isMentionNameChar(before) && !isMentionNameChar(after)) {
         return true;
       }
       index = text.indexOf(token, index + 1);
     }
     return false;
-  }
-
-  static bool _isMentionNameChar(String ch) {
-    if (ch.isEmpty) return false;
-    final code = ch.codeUnitAt(0);
-    return code == 0x5f ||
-        (code >= 0x30 && code <= 0x39) ||
-        (code >= 0x41 && code <= 0x5a) ||
-        (code >= 0x61 && code <= 0x7a) ||
-        code >= 0x80;
   }
 
   PeerView? _peerViewFor(Fingerprint fingerprint) {
@@ -867,7 +911,10 @@ final class LocalTransferController {
       // computed would leave nobody entitled to manage what is left.
       throw AppStateException(AppRefusal.groupUnavailable, groupId);
     }
-    final trimmed = name?.trim();
+    if (roster.length > kMaxGroupMembers) {
+      throw AppStateException(AppRefusal.groupUnavailable, groupId);
+    }
+    final trimmed = name == null ? null : DeviceDescriptor.sanitiseAlias(name);
     final op = GroupOp(
       groupId: groupId,
       seq: record.seq + 1,
@@ -933,6 +980,17 @@ final class LocalTransferController {
           messageId: op.eventId,
           author: self,
           shownKind: PayloadKind.groupCtl,
+        );
+        _watchGroupSend(
+          transfer,
+          GroupPendingMessage(
+            groupId: op.groupId,
+            messageId: op.eventId,
+            peer: member,
+            kind: PayloadKind.groupCtl,
+            body: body,
+            at: _clock(),
+          ),
         );
       } on Object catch (error) {
         _enqueueGroup(
@@ -1002,6 +1060,16 @@ final class LocalTransferController {
         );
         continue;
       }
+      final pending = _pendingFor(
+        record: record,
+        messageId: messageId,
+        member: member,
+        innerKind: innerKind,
+        body: body,
+        file: file,
+        appOwned: appOwned,
+        mentions: mentions,
+      );
       try {
         final transfer = file == null
             ? await wired.engine.sendEnvelope(
@@ -1021,19 +1089,9 @@ final class LocalTransferController {
           localPath: file?.path,
           appOwned: appOwned,
         );
+        _watchGroupSend(transfer, pending);
       } on Object catch (error) {
-        _enqueueGroup(
-          _pendingFor(
-            record: record,
-            messageId: messageId,
-            member: member,
-            innerKind: innerKind,
-            body: body,
-            file: file,
-            appOwned: appOwned,
-            mentions: mentions,
-          ),
-        );
+        _enqueueGroup(pending);
         _notice(
           'a group message for ${record.id} could not be sent to '
           '${member.short()}: $error',
@@ -1086,7 +1144,9 @@ final class LocalTransferController {
           ? utf8.encode(body ?? '').length
           : file == null
           ? 0
-          : file.lengthSync(),
+          : file.existsSync()
+          ? file.lengthSync()
+          : 0,
       appOwned: appOwned,
       at: _clock(),
     );
@@ -1116,6 +1176,47 @@ final class LocalTransferController {
     }
   }
 
+  /// Re-queues [entry] when [transfer] does not complete.
+  ///
+  /// `sendEnvelope` only writes the Offer: whether the member actually got
+  /// the payload is the Transfer's outcome, which arrives later — a Session
+  /// that dies mid-transfer, a link that drops, a member that lets the offer
+  /// lapse. Without this the copy would be gone with no retry and no notice,
+  /// which is exactly the loss the outbox exists to prevent, and the online
+  /// member would be the *only* one a failure could silently lose. A
+  /// rejection is terminal instead: the member answered no, and asking
+  /// again on every sweep would only ask the same question twice.
+  void _watchGroupSend(OutgoingTransfer transfer, GroupPendingMessage entry) {
+    unawaited(
+      transfer.outcome.then((outcome) {
+        if (outcome is TransferCompleted) return;
+        if (outcome is TransferRejected) {
+          _notice(
+            'a group ${entry.kind == PayloadKind.groupCtl ? 'update' : 'message'} '
+            'for ${entry.groupId} was refused by ${entry.peer.short()}',
+          );
+          _notify();
+          unawaited(_persistHistory());
+          return;
+        }
+        _requeueGroup(entry);
+      }, onError: (Object _) => _requeueGroup(entry)),
+    );
+  }
+
+  /// Puts a failed fresh send back in the outbox, bounded like any other.
+  void _requeueGroup(GroupPendingMessage entry) {
+    _enqueueGroup(entry);
+    _pruneGroupOutbox();
+    _notice(
+      'a group ${entry.kind == PayloadKind.groupCtl ? 'update' : 'message'} '
+      'for ${entry.groupId} could not be delivered to '
+      '${entry.peer.short()}; it will be retried',
+    );
+    _notify();
+    unawaited(_persistHistory());
+  }
+
   /// Queues [entry] for its member, bounded the way the history is.
   ///
   /// The bound is per *message*, not per member-copy: a group keeps at most
@@ -1131,8 +1232,21 @@ final class LocalTransferController {
     if (!messageIds.contains(entry.messageId) &&
         messageIds.length >= _maxPendingGroupMessages) {
       // The oldest queued message for this group goes: the outbox is
-      // append-ordered, so its first entry's position marks it.
-      final oldest = groupEntries.first.messageId;
+      // append-ordered, so its first entry's position marks it. A message
+      // whose copy is already on the wire is not a candidate — evicting it
+      // would leave its in-flight lock pointed at an entry that no longer
+      // exists, and the retry it was owed would never run. When every
+      // queued message is in flight the bound is exceeded for a moment
+      // rather than broken: the locks clear when the Transfers settle.
+      String? oldest;
+      for (final candidate in groupEntries) {
+        final key = _pendingKey(candidate);
+        if (!_groupSendsInFlight.contains(key)) {
+          oldest = candidate.messageId;
+          break;
+        }
+      }
+      oldest ??= groupEntries.first.messageId;
       _groupOutbox.removeWhere(
         (e) => e.groupId == entry.groupId && e.messageId == oldest,
       );
@@ -1162,8 +1276,12 @@ final class LocalTransferController {
   final Set<String> _groupSendsInFlight = {};
 
   /// What names one queued copy while its Transfer is in flight.
+  ///
+  /// NUL-separated like the handles the messages themselves are named by:
+  /// no wire decoder lets a separator character into any of these fields,
+  /// so two different copies can never build one key.
   static String _pendingKey(GroupPendingMessage entry) =>
-      '${entry.groupId} ${entry.peer.hex} ${entry.messageId} '
+      '${entry.groupId}\u0000${entry.peer.hex}\u0000${entry.messageId}\u0000'
       '${entry.kind.wireName}';
 
   /// Counts one failed delivery attempt against [entry].
@@ -1233,17 +1351,22 @@ final class LocalTransferController {
     final cutoff = _clock().subtract(_groupOutboxTtl);
     _groupOutbox.removeWhere((entry) {
       final group = _groups[entry.groupId];
-      if (group == null || self == null || !group.members.contains(self)) {
-        return true;
-      }
-      // A chat copy is owed only to a current member of a live group; a
-      // `groupCtl` operation is owed whoever has not heard it yet — which
-      // is exactly the member a remove or a dissolve just took out, or the
-      // member who was offline when the group ended. Pruning those by the
-      // *new* state would silence the correction itself.
-      final isCtl = entry.kind == PayloadKind.groupCtl;
-      if (!isCtl && (group.dissolved || !group.members.contains(entry.peer))) {
-        return true;
+      if (group == null) return true;
+      // A chat copy is owed only to a current member of a live group, by a
+      // Device that is still in it. A `groupCtl` operation is owed whoever
+      // has not heard it yet — which is exactly the member a remove, a
+      // leave or a dissolve just took out, or the member who was offline
+      // when the group ended — so it survives this Device's own departure
+      // from the roster. Pruning those by the *new* state would silence the
+      // correction itself: a leave that never flushes is a member everyone
+      // else still believes is here.
+      if (entry.kind != PayloadKind.groupCtl) {
+        if (self == null ||
+            !group.members.contains(self) ||
+            group.dissolved ||
+            !group.members.contains(entry.peer)) {
+          return true;
+        }
       }
       return entry.at.isBefore(cutoff) || entry.attempts >= _maxPendingAttempts;
     });
@@ -1282,13 +1405,16 @@ final class LocalTransferController {
     for (final entry in due) {
       final group = _groups[entry.groupId];
       // The same rule the prune keeps: a chat copy goes only to a current
-      // member of a live group, while a management operation goes to
-      // whomever is reachable — a removed member or a group that has since
-      // dissolved is owed the operation that changed its state, not silence.
+      // member of a live group, from a Device still in it, while a
+      // management operation goes to whomever is reachable — a removed
+      // member, a group that has since dissolved, or this Device itself
+      // after it left, is owed the operation that changed the state.
       final isCtl = entry.kind == PayloadKind.groupCtl;
       if (group == null ||
-          !group.members.contains(self) ||
-          (!isCtl && (group.dissolved || !group.members.contains(peer)))) {
+          (!isCtl &&
+              (!group.members.contains(self) ||
+                  group.dissolved ||
+                  !group.members.contains(peer)))) {
         continue;
       }
       final key = _pendingKey(entry);
@@ -1443,9 +1569,24 @@ final class LocalTransferController {
       return;
     }
     final existing = _groups[op.groupId];
+    GroupRecord record;
     if (existing != null) {
       if (op.seq <= existing.seq) return;
-      if (op.actor != existing.creator) {
+      if (op.actor == existing.creator) {
+        record = op.record;
+      } else if (_isMemberLeaveOp(op, existing)) {
+        // A leave is the one operation whose actor is not the creator, and
+        // [GroupOp.record] would crown the leaver with the creator's seat —
+        // the record has to be built with the creator it already had.
+        record = GroupRecord(
+          id: op.groupId,
+          name: op.name,
+          creator: existing.creator,
+          members: op.members,
+          seq: op.seq,
+          dissolved: op.dissolved,
+        );
+      } else {
         _notice(
           'ignored a group update for ${op.groupId} from '
           '${op.actor.short()}: only the creator manages a group',
@@ -1453,19 +1594,39 @@ final class LocalTransferController {
         return;
       }
     } else {
-      if (!op.members.contains(self)) {
+      // The same adoption rule [_groupOpApplies] checks: a group this Device
+      // was never in is not adopted — unless the op names it as the member
+      // a change was about, because that record is what lets the next op
+      // sort the truth out. A leave is never adopted: its actor is not the
+      // creator, so the record it would build has the wrong one.
+      if (op.event.kind == GroupEventKind.leave ||
+          (!op.members.contains(self) && op.event.member != self)) {
         _notice(
           'ignored a group update for ${op.groupId}: this Device is not '
           'a member',
         );
         return;
       }
+      if (_groups.length >= _maxGroups) {
+        _notice(
+          'ignored a group update for ${op.groupId}: too many groups held',
+        );
+        return;
+      }
+      record = op.record;
     }
-    _groups[op.groupId] = op.record;
+    _groups[op.groupId] = record;
     _pruneGroupOutbox();
     _notify();
     unawaited(_persistHistory());
   }
+
+  /// The most groups this Device holds at once, member or not.
+  ///
+  /// Records for groups this Device is not in exist only so out-of-order
+  /// operations can be sorted; without a bound a peer could mint group ids
+  /// until the map was a memory bill.
+  static const int _maxGroups = 64;
 
   /// Every message in every conversation this Device has had, newest first.
   ///
@@ -1484,9 +1645,10 @@ final class LocalTransferController {
   /// newest message is at the bottom, which is where a conversation is read
   /// from.
   List<TransferView> get transfers {
+    final owed = _groupOwedIndex();
     final live = <String, TransferView>{};
     for (final tracked in _transfers) {
-      live[_handleOf(tracked)] = _viewOf(tracked);
+      live[_handleOf(tracked)] = _viewOf(tracked, owed);
     }
     final covered = <String>{
       ...live.keys,
@@ -1495,13 +1657,34 @@ final class LocalTransferController {
     };
     final views = <TransferView>[
       for (final record in _history)
-        if (!live.containsKey(record.handle)) _viewOfRecord(record),
+        if (!live.containsKey(record.handle)) _viewOfRecord(record, owed),
       for (final message in _unsent) _viewOfUnsent(message),
       ...live.values,
       ..._pendingGroupViews(covered),
     ];
     views.sort(_newestFirst);
     return views;
+  }
+
+  /// How many outbox copies each queued group message still owes, indexed
+  /// by `groupId + messageId`.
+  ///
+  /// Built once per [transfers] read rather than per view: the outbox is a
+  /// list a view would otherwise rescan for every message on screen.
+  Map<String, int> _groupOwedIndex() {
+    if (_groupOutbox.isEmpty) return const {};
+    final owed = <String, int>{};
+    for (final entry in _groupOutbox) {
+      final key = '${entry.groupId}\u0000${entry.messageId}';
+      owed[key] = (owed[key] ?? 0) + 1;
+    }
+    return owed;
+  }
+
+  /// The owed count [owed] reports for a group message, or zero.
+  static int _owedOf(Map<String, int> owed, String? group, String id) {
+    if (group == null) return 0;
+    return owed['$group\u0000$id'] ?? 0;
   }
 
   /// The group messages still owed to unreachable members, as one view per
@@ -1597,10 +1780,22 @@ final class LocalTransferController {
   /// every conversation: a mirrored clipboard is not something anybody reads.
   int get totalUnread {
     var total = 0;
-    final keys = <String>{
-      for (final view in transfers)
-        if (view.kind != PayloadKind.clipboard) conversationKeyOf(view),
-    };
+    final self = _local?.profile.self;
+    final keys = <String>{};
+    for (final view in transfers) {
+      if (view.kind == PayloadKind.clipboard) continue;
+      // A group this Device is no longer in keeps its history but loses its
+      // row, so its unread must not reach the badge: there is no conversation
+      // left to open and clear it with.
+      final groupId = view.group;
+      if (groupId != null) {
+        final record = _groups[groupId];
+        if (record == null || self == null || !record.members.contains(self)) {
+          continue;
+        }
+      }
+      keys.add(conversationKeyOf(view));
+    }
     for (final key in keys) {
       total += unreadCountIn(key);
     }
@@ -1624,7 +1819,21 @@ final class LocalTransferController {
   /// Device that has never opened one, which is the honest answer and the one
   /// the empty-state hint is written for. The key is a peer's fingerprint hex
   /// or a `g:`-prefixed group id — see [groupConversationKey].
-  String? get lastConversationKey => _reading.lastPeer;
+  String? get lastConversationKey {
+    final key = _reading.lastPeer;
+    if (key == null) return null;
+    // A group this Device is no longer in has no row to reopen; answering
+    // its key would land the user on an empty pane.
+    final groupId = groupIdOfConversationKey(key);
+    if (groupId != null) {
+      final record = _groups[groupId];
+      final self = _local?.profile.self;
+      if (record == null || self == null || !record.members.contains(self)) {
+        return null;
+      }
+    }
+    return key;
+  }
 
   /// The conversation the user was last in, when it is a direct one.
   ///
@@ -1808,6 +2017,9 @@ final class LocalTransferController {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    await _flushPersist();
     _stopReconnectSweep();
     await _teardownSessionLayer();
     await _discoveryWatch?.cancel();
@@ -3838,13 +4050,17 @@ final class LocalTransferController {
     // A message for a group this Device does not hold — never told about it,
     // removed from it, or it has been dissolved — is refused rather than
     // tracked: a record under a `g:` key with no group behind it would count
-    // toward the unread badge with no conversation to open.
+    // toward the unread badge with no conversation to open. The same is true
+    // of a message from a Device that is not in the group: membership is the
+    // boundary on both ends, and a removed member's Session still works —
+    // what stops it writing is this check, not the wire.
     final group = _groups[envelope.groupId];
     final self = _local?.profile.self;
     if (group == null ||
         self == null ||
         group.dissolved ||
-        !group.members.contains(self)) {
+        !group.members.contains(self) ||
+        !group.members.contains(peer)) {
       _notice(
         'a group message from ${peer.short()} for unknown group '
         '${envelope.groupId} was refused',
@@ -3853,13 +4069,20 @@ final class LocalTransferController {
       _notify();
       return;
     }
+    // Mentions are claims the sender made; only members can be mentioned,
+    // so anything else is dropped rather than trusted — a forged mention
+    // must not light up a badge for a Device that was never named.
+    final mentions = {
+      for (final member in envelope.mentions)
+        if (group.members.contains(member)) member,
+    };
     _track(
       offer,
       peer,
       group: envelope.groupId,
       messageId: envelope.messageId,
       author: peer,
-      mentions: envelope.mentions.toList(),
+      mentions: mentions.toList(),
       body: _inlineBodyOf(envelope.innerKind, envelope.body),
       shownKind: envelope.innerKind,
     );
@@ -3931,10 +4154,43 @@ final class LocalTransferController {
     if (op.actor != peer) return false;
     final existing = _groups[op.groupId];
     if (existing != null) {
-      return op.seq > existing.seq && op.actor == existing.creator;
+      if (op.seq <= existing.seq) return false;
+      return op.actor == existing.creator || _isMemberLeaveOp(op, existing);
     }
     final self = _local?.profile.self;
-    return self != null && op.members.contains(self);
+    if (self == null) return false;
+    // A leave is never adopted onto an unknown group: its actor is not the
+    // creator, so [GroupOp.record] would crown the leaver with a seat that
+    // is not its, and every honest operation that followed would be
+    // refused as a non-creator's. The leaver itself needs no record — it
+    // is out — and everyone else either already holds the group or will
+    // be told by a later operation that names it properly.
+    if (op.event.kind == GroupEventKind.leave) return false;
+    // A group this Device has never seen is still adopted when the op names
+    // it — as a member, or as the member a remove just took out. Holding the
+    // record is what lets a later op correct it: an out-of-order create
+    // arriving after the remove it was superseded by must lose on seq, and
+    // it can only lose to a record that exists.
+    return op.members.contains(self) || op.event.member == self;
+  }
+
+  /// Whether [op] is exactly "[op.actor] left [existing]" — the one roster
+  /// change a non-creator may announce.
+  ///
+  /// Verified field by field rather than trusted from the event label: the
+  /// actor must be a current member, and the resulting roster must be the
+  /// current one minus exactly that actor. Anything else a non-creator
+  /// sends is not a leave, it is a forgery.
+  static bool _isMemberLeaveOp(GroupOp op, GroupRecord existing) {
+    if (op.event.kind != GroupEventKind.leave ||
+        existing.dissolved ||
+        op.actor == existing.creator ||
+        !existing.members.contains(op.actor)) {
+      return false;
+    }
+    final expected = existing.members.difference({op.actor});
+    return op.members.length == expected.length &&
+        op.members.containsAll(expected);
   }
 
   /// Accepts a management offer. The operation was already applied when it
@@ -4119,9 +4375,10 @@ final class LocalTransferController {
     }
   }
 
-  TransferView _viewOf(_Tracked tracked) {
+  TransferView _viewOf(_Tracked tracked, Map<String, int> owed) {
     final transfer = tracked.transfer;
     final self = _local?.profile.self;
+    final messageId = tracked.messageId ?? transfer.id;
     return TransferView(
       id: tracked.messageId ?? transfer.id,
       direction: transfer.direction,
@@ -4139,6 +4396,7 @@ final class LocalTransferController {
       group: tracked.group,
       mentions: tracked.mentions,
       mentionsMe: self != null && tracked.mentions.contains(self),
+      groupOwed: _owedOf(owed, tracked.group, messageId),
       // Text and an image the controller can file are never handed out as a
       // decision: it answers both on arrival, so an offer of one that still
       // reads as decidable is an answer in flight rather than a question on
@@ -4451,20 +4709,61 @@ final class LocalTransferController {
     if (_history.length > maxRememberedMessages) {
       _history.removeRange(0, _history.length - maxRememberedMessages);
     }
-    await _persistHistory();
+    // The one caller that coalesces: settles arrive in bursts (one per group
+    // member), and each used to rewrite the whole conversation file.
+    await _persistHistory(coalesce: true);
   }
 
-  /// Writes the conversation out through the store.
+  /// Writes the conversation out through the store, coalesced.
+  ///
+  /// A group message settles one Transfer per member, and every settle used
+  /// to rewrite the whole file — one five-member message was six full
+  /// writes, and a management operation added more. Calls inside the
+  /// debounce window now share one write. Each caller's future still
+  /// completes only after a write that covers its change has happened, so
+  /// an awaited call sees exactly what it saw before; only the *timing*
+  /// moved. [close] flushes whatever is still pending.
   ///
   /// A failure is a notice rather than an exception, for the same reason a
   /// failed profile save is one: the messages are still in memory and still on
   /// screen, and what the user has lost is the part that would have outlived
   /// the process. Saying so is the honest answer; failing the Transfer that
   /// just completed over it would blame the wrong thing.
-  Future<void> _persistHistory() async {
-    final store = _messages;
-    if (store == null) return;
+  static const Duration _persistDebounce = Duration(milliseconds: 250);
+  Timer? _persistTimer;
+  final List<Completer<void>> _persistWaiters = [];
+
+  /// Writes the conversation out, coalescing only when asked to.
+  ///
+  /// The default writes now, the way every caller expected before the
+  /// debounce existed: a user action that awaits this gets its durability
+  /// back before it returns. [coalesce] is for the one hot path — a group
+  /// message settling one Transfer per member — where N back-to-back calls
+  /// share a single write instead of rewriting the file N times.
+  Future<void> _persistHistory({bool coalesce = false}) {
+    if (_messages == null) return Future<void>.value();
+    final waiter = Completer<void>();
+    _persistWaiters.add(waiter);
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    if (coalesce) {
+      _persistTimer = Timer(_persistDebounce, () {
+        _persistTimer = null;
+        unawaited(_flushPersist());
+      });
+    } else {
+      unawaited(_flushPersist());
+    }
+    return waiter.future;
+  }
+
+  /// Performs the write [_persistHistory] callers are waiting on.
+  Future<void> _flushPersist() async {
+    final waiters = List<Completer<void>>.of(_persistWaiters);
+    _persistWaiters.clear();
     try {
+      final store = _messages;
+      if (store == null) return;
       if (_history.isEmpty &&
           _reading.isEmpty &&
           _unsent.isEmpty &&
@@ -4485,6 +4784,10 @@ final class LocalTransferController {
       }
     } on Object catch (error) {
       _notice('the conversation could not be saved: $error');
+    } finally {
+      for (final waiter in waiters) {
+        if (!waiter.isCompleted) waiter.complete();
+      }
     }
   }
 
@@ -4546,7 +4849,7 @@ final class LocalTransferController {
   /// there is nothing left to answer or to stop. Everything else is either
   /// stored or implied by the ending — a settled Transfer has every accepted
   /// byte, which is why the fraction below is one rather than derived.
-  TransferView _viewOfRecord(MessageRecord record) {
+  TransferView _viewOfRecord(MessageRecord record, Map<String, int> owed) {
     final self = _local?.profile.self;
     return TransferView(
       id: record.id,
@@ -4567,6 +4870,7 @@ final class LocalTransferController {
       group: record.group,
       mentions: record.mentions,
       mentionsMe: self != null && record.mentions.contains(self),
+      groupOwed: _owedOf(owed, record.group, record.id),
     );
   }
 
