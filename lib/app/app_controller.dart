@@ -1385,7 +1385,7 @@ final class LocalTransferController {
       localPath: carriesFile ? file!.path : null,
       appOwned: appOwned,
     );
-    _unsent.add(message);
+    _insertUnsent(message);
     // Bounded the way the history is: a draft list that grows without limit
     // is a file that eventually costs more to keep than it is worth.
     if (_unsent.length > maxRememberedMessages) {
@@ -1393,6 +1393,26 @@ final class LocalTransferController {
     }
     _notify();
     await _persistHistory();
+  }
+
+  /// Puts [message] in written order.
+  ///
+  /// The list is kept in [UnsentMessage.at] order — the order the messages
+  /// were sent in — because that is the order [_flushUnsent] delivers them
+  /// in. A draft stamped in the same tick as the ones already owed goes
+  /// behind them, the way it was queued. A resend that fails does not come
+  /// through here: it returns to the slot it left, because a retry is not
+  /// a re-write and has an older claim on the order than anything queued
+  /// since.
+  void _insertUnsent(UnsentMessage message) {
+    var index = _unsent.length;
+    for (var i = 0; i < _unsent.length; i++) {
+      if (_unsent[i].at.isAfter(message.at)) {
+        index = i;
+        break;
+      }
+    }
+    _unsent.insert(index, message);
   }
 
   /// Sends a queued draft again, this time as a real Transfer.
@@ -1407,9 +1427,14 @@ final class LocalTransferController {
   /// message at the newest end of the conversation, not the draft's old
   /// place, because the draft's id named the attempt and the Transfer's
   /// names the delivery. A send that fails for *any* reason — the peer is
-  /// still offline, the file has been moved — puts the draft back, so
-  /// nothing the user wrote is silently lost, and the failure is rethrown
-  /// for the caller to say out loud.
+  /// still offline, the file has been moved — puts the draft back where it
+  /// was written, so nothing the user wrote is silently lost, and the
+  /// failure is rethrown for the caller to say out loud.
+  ///
+  /// A draft that is no longer queued is not an error: the flush or an
+  /// earlier resend already carried it, or it was deleted, and in both
+  /// cases there is nothing left to send. The view a stale bubble still
+  /// holds must not turn that into a failure the user never caused.
   Future<void> resendMessage(TransferView view) async {
     if (!view.unsent) {
       throw StateError('only an unsent message can be resent');
@@ -1417,17 +1442,17 @@ final class LocalTransferController {
     final handle = view.handle;
     return _inSendTurn(view.peer, () async {
       final index = _unsent.indexWhere((message) => message.handle == handle);
-      if (index < 0) {
-        throw StateError('the unsent message is no longer queued');
-      }
+      if (index < 0) return;
       final message = _unsent.removeAt(index);
       _notify();
       try {
         await _deliverUnsent(message);
       } on Object {
-        // Appended rather than reinserted at [index]: the conversation sorts
-        // by `at`, so position in the list was never the order on screen.
-        _unsent.add(message);
+        // Back to the slot it left: the list is in written order, and a
+        // retry is not a re-write — appending would let it pass the older
+        // drafts the flush delivers first. The clamp covers drafts deleted
+        // or queued while the send was in flight.
+        _unsent.insert(index.clamp(0, _unsent.length), message);
         _notify();
         await _persistHistory();
         rethrow;
@@ -1482,6 +1507,11 @@ final class LocalTransferController {
             continue;
           }
           _unsent.removeWhere((queued) => queued.handle == message.handle);
+          // Each removal is told at once: a Transfer's own updates notify
+          // eventually, but a file offer can wait on the peer's answer for
+          // as long as the user takes, and the draft must not keep wearing
+          // its marker that whole time.
+          _notify();
           delivered = true;
         }
         if (delivered) {
@@ -3101,9 +3131,13 @@ final class LocalTransferController {
       _history
         ..clear()
         ..addAll(fixed);
-      _unsent
-        ..clear()
-        ..addAll(remembered.unsent);
+      _unsent.clear();
+      // Re-inserted rather than added so a file written by a build that
+      // appended failed resends to the tail still reads back in written
+      // order — the order the flush delivers in.
+      for (final message in remembered.unsent) {
+        _insertUnsent(message);
+      }
       _reading = remembered.reading;
       if (fixed.length != remembered.messages.length) {
         await _persistHistory();

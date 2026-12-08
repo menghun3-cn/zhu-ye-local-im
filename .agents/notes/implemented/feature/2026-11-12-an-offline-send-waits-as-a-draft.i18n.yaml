@@ -4,5 +4,5 @@
 # translation-pairing verifier:
 #   git hash-object 2026-11-12-an-offline-send-waits-as-a-draft.md
 #   git hash-object 2026-11-12-an-offline-send-waits-as-a-draft.zh.md
-2026-11-12-an-offline-send-waits-as-a-draft.md: 6829f49ce99790be6b8e2bd1966615ca38814ac7
-2026-11-12-an-offline-send-waits-as-a-draft.zh.md: 7df15fe288797df0c3e191c56115394a16d71293
+2026-11-12-an-offline-send-waits-as-a-draft.md: b6fc8cf9a3b4f074ca9396ae769f4384edbfc07a
+2026-11-12-an-offline-send-waits-as-a-draft.zh.md: d1b22adc4ca6da79fe885b93595c51d526dfbdbd

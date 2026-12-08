@@ -59,9 +59,12 @@ nowhere to put the marker.
 draft, routes it through the same `sendText`/`sendFile`/`sendImage`/
 `sendAppOwnedImage` doors a new send takes, and lets the real `Transfer`
 appear at the newest end of the conversation. Any failure — the peer is
-still offline, the file has been moved — puts the draft back and is said
-out loud. The draft's id names the attempt; the Transfer's names the
-delivery, and the two are deliberately different things.
+still offline, the file has been moved — puts the draft back in the slot
+it left, so a retry never jumps ahead of older drafts, and is said out
+loud. A draft already gone from the queue is no longer an error: the
+automatic pass or an earlier resend carried it, or it was deleted. The
+draft's id names the attempt; the Transfer's names the delivery, and the
+two are deliberately different things.
 
 The tap is the fallback rather than the only road: every Session
 establishment flushes the peer's drafts through the same path first — see
@@ -123,8 +126,10 @@ round-trips, and the malformed shapes a hand-edit could produce.
 `test/app/app_controller_test.dart`'s `unsent messages` group pins the
 behaviour against real paired Devices on separate beacon networks: queue,
 resend-while-offline restores, delivery once the Session opens without a
-tap, written order, exactly-once when a resend races the flush, a missing
-file staying queued for a manual resend, restart persistence through
+tap, written order — including after a failed resend — exactly-once when
+a resend races the flush, a restored draft flushing after a restart, a
+missing file staying queued for a manual resend, restart persistence
+through
 `MemoryMessageStore`, deletion, and the argument refusals. `test_flutter/ui/unsent_message_test.dart` pins the surface: the
 marker, the dialog, 取消 leaving the draft owed, and a file draft naming
 itself.

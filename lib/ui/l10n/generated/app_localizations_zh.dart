@@ -448,13 +448,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageUnsent => '未发送';
 
   @override
-  String get messageUnsentHint => '未发送，点击重发';
+  String get messageUnsentHint => '未发送——对方回来后自动送达，点此立即重发';
 
   @override
   String get resendMessageTitle => '重发这条消息？';
 
   @override
-  String get resendMessageBody => '这条消息没有送达，现在重发吗？';
+  String get resendMessageBody => '这条消息还没有送达。对方上线后会自动送达，也可以现在重发。';
 
   @override
   String get resend => '重发';
