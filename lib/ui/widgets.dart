@@ -134,6 +134,17 @@ class FactLine extends StatelessWidget {
   }
 }
 
+/// The style a confirm button takes when the action it confirms destroys
+/// something — the danger red, not the brand green a safe action would
+/// wear, so a destructive choice cannot be mistaken for the ordinary one.
+ButtonStyle destructiveFilledStyle(BuildContext context) {
+  final colors = WeChatColors.of(context);
+  return FilledButton.styleFrom(
+    backgroundColor: colors.danger,
+    foregroundColor: colors.onDanger,
+  );
+}
+
 /// A quiet line where a list would be.
 class HintText extends StatelessWidget {
   /// Shows [message].

@@ -715,19 +715,6 @@ final class LocalTransferController {
     );
   }
 
-  /// Sends [face] to every member of [groupId] as an emoji message.
-  Future<void> sendGroupEmoji(
-    String groupId,
-    String face, {
-    Set<Fingerprint> mentions = const {},
-  }) => _sendGroupPayload(
-    record: _requireLiveGroup(groupId),
-    messageId: _newUnsentId(),
-    innerKind: PayloadKind.emoji,
-    body: face,
-    mentions: mentions,
-  );
-
   /// Sends [file] to every member of [groupId] as an image message.
   ///
   /// [appOwned] marks the one file this app may take away again — the
@@ -5034,7 +5021,10 @@ final class LocalTransferController {
     _persistWaiters.add(waiter);
     _persistTimer?.cancel();
     _persistTimer = null;
-    if (coalesce) {
+    // Once [close] has run its flush there is no timer left to fire, so a
+    // settle landing during teardown writes immediately rather than
+    // scheduling a debounce nobody will ever run.
+    if (coalesce && !_closed) {
       _persistTimer = Timer(_persistDebounce, () {
         _persistTimer = null;
         unawaited(_flushPersist());

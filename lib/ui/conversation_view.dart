@@ -2349,7 +2349,16 @@ class MessageBubble extends StatelessWidget {
     final mentioned = view.mentions;
     if (mentioned.isEmpty || view.group == null) return const [];
     final names = <String>{};
+    final self = controller.self;
     for (final fingerprint in mentioned) {
+      // Self has no PeerView — the peer list never lists this Device — so
+      // its names come from the announced alias directly, or a mention of
+      // oneself would never highlight.
+      if (fingerprint == self.fingerprint) {
+        names.add(self.alias);
+        names.add(fingerprint.short());
+        continue;
+      }
       for (final peer in controller.peers) {
         if (peer.fingerprint != fingerprint) continue;
         final alias = peer.alias;

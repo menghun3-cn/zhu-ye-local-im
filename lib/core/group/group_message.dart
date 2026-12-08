@@ -377,6 +377,13 @@ final class GroupPendingMessage {
         } on FormatException {
           return null;
         }
+        // The same nesting rule the envelope enforces: a queued entry must
+        // never claim to carry a group or clipboard payload inside itself.
+        if (innerKind == PayloadKind.group ||
+            innerKind == PayloadKind.groupCtl ||
+            innerKind == PayloadKind.clipboard) {
+          return null;
+        }
       }
       final rawMentions = map['at'];
       final mentions = <Fingerprint>{};
@@ -408,6 +415,21 @@ final class GroupPendingMessage {
           !GroupChatEnvelope._isMessageId(messageId)) {
         return null;
       }
+      final rawTries = map['tries'];
+      // A negative or absurd attempt count is a corrupted entry, not a
+      // fresh one: `-100` would sit under the retry ceiling forever and a
+      // huge value would read as already exhausted.
+      if (rawTries != null &&
+          (rawTries is! int || rawTries < 0 || rawTries > 1000)) {
+        return null;
+      }
+      final queuedAt = DateTime.parse(_string(map, 'ts'));
+      // A timestamp far in the future would never age past the TTL — the
+      // entry would be owed forever. A day of skew is generous; anything
+      // beyond it is a hand-edited file.
+      if (queuedAt.isAfter(DateTime.now().add(const Duration(days: 1)))) {
+        return null;
+      }
       return GroupPendingMessage(
         groupId: groupId,
         messageId: messageId,
@@ -419,10 +441,12 @@ final class GroupPendingMessage {
         mentionTokens: mentionTokens,
         filePath: map['f'] as String?,
         names: names,
-        totalBytes: map['z'] is int ? map['z'] as int : 0,
+        totalBytes: map['z'] is int && (map['z'] as int) >= 0
+            ? map['z'] as int
+            : 0,
         appOwned: map['ao'] == true,
-        at: DateTime.parse(_string(map, 'ts')),
-        attempts: map['tries'] is int ? map['tries'] as int : 0,
+        at: queuedAt,
+        attempts: rawTries is int ? rawTries : 0,
       );
     } on Object {
       return null;

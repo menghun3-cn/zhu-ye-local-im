@@ -13,6 +13,7 @@ import 'l10n/generated/app_localizations.dart';
 import 'pickers.dart';
 import 'seams.dart';
 import 'top_toast.dart';
+import 'widgets.dart';
 
 /// The dialogs the surfaces open.
 ///
@@ -164,17 +165,22 @@ class _ErrorLine extends StatelessWidget {
         : describeFailure(failure, AppLocalizations.of(context));
     return Padding(
       padding: const EdgeInsets.only(top: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            Icons.error_outline,
-            size: 18,
-            color: Theme.of(context).colorScheme.error,
-          ),
-          const SizedBox(width: 8),
-          Expanded(child: Text(message)),
-        ],
+      // A live region: the failure appears without the user moving focus,
+      // and a screen reader should announce it when it does.
+      child: Semantics(
+        liveRegion: true,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.error_outline,
+              size: 18,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(message)),
+          ],
+        ),
       ),
     );
   }
@@ -1124,6 +1130,7 @@ class _GroupMembersDialogState extends State<_GroupMembersDialog> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: destructiveFilledStyle(dialogContext),
             child: Text(l10n.groupRemoveMember),
           ),
         ],
@@ -1138,6 +1145,17 @@ class _GroupMembersDialogState extends State<_GroupMembersDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    // The dialog lives in the Navigator's overlay, outside the
+    // ControllerScope subtree — so the controller's `changes` stream is
+    // subscribed here directly: a management operation landing from another
+    // member rebuilds the roster instead of leaving the snapshot stale.
+    return StreamBuilder<void>(
+      stream: widget.controller.changes,
+      builder: (context, _) => _buildDialog(context, l10n),
+    );
+  }
+
+  Widget _buildDialog(BuildContext context, AppLocalizations l10n) {
     final controller = widget.controller;
     // The snapshot the dialog was opened with goes stale the moment a
     // management operation lands — a member added or removed changes the
@@ -1219,6 +1237,9 @@ class _GroupMembersDialogState extends State<_GroupMembersDialog> {
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: Text(peer.displayName),
+                        subtitle: peer.presence == PeerPresence.online
+                            ? null
+                            : Text(labelForPeerPresence(peer, l10n)),
                         trailing: IconButton(
                           tooltip: l10n.groupAddMemberTooltip(peer.displayName),
                           icon: const Icon(Icons.person_add_alt_outlined),

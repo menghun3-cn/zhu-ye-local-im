@@ -797,6 +797,7 @@ class _ConversationsPageState extends State<ConversationsPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: destructiveFilledStyle(dialogContext),
             child: Text(l10n.deleteConversation),
           ),
         ],
@@ -843,6 +844,7 @@ class _ConversationsPageState extends State<ConversationsPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: destructiveFilledStyle(dialogContext),
             child: Text(l10n.deleteConversation),
           ),
         ],

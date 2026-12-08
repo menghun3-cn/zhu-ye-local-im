@@ -6,6 +6,7 @@ import 'controller_scope.dart';
 import 'dialogs.dart';
 import 'feedback.dart';
 import 'l10n/generated/app_localizations.dart';
+import 'widgets.dart';
 
 /// The three-dot menu shared by the compact conversation header and the
 /// full-window conversation route.
@@ -98,6 +99,7 @@ class ConversationMenuButton extends StatelessWidget {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
+                style: destructiveFilledStyle(dialogContext),
                 child: Text(l10n.clearConversationConfirmAction),
               ),
             ],
@@ -221,6 +223,7 @@ class GroupConversationMenuButton extends StatelessWidget {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
+                style: destructiveFilledStyle(dialogContext),
                 child: Text(l10n.groupDissolveConfirmAction),
               ),
             ],
@@ -243,6 +246,7 @@ class GroupConversationMenuButton extends StatelessWidget {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
+                style: destructiveFilledStyle(dialogContext),
                 child: Text(l10n.groupLeaveConfirmAction),
               ),
             ],
@@ -265,6 +269,7 @@ class GroupConversationMenuButton extends StatelessWidget {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
+                style: destructiveFilledStyle(dialogContext),
                 child: Text(l10n.clearConversationConfirmAction),
               ),
             ],
@@ -290,6 +295,7 @@ class GroupConversationMenuButton extends StatelessWidget {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
+                style: destructiveFilledStyle(dialogContext),
                 child: Text(l10n.deleteConversation),
               ),
             ],
