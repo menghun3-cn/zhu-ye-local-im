@@ -803,7 +803,11 @@ class _ConversationsPageState extends State<ConversationsPage> {
       ),
     );
     if (confirmed == true) {
-      await controller.deleteGroupConversation(group.id);
+      if (!context.mounted) return;
+      await guarded(
+        context,
+        () => controller.deleteGroupConversation(group.id),
+      );
       if (mounted) {
         setState(() {
           if (_selected == groupConversationKey(group.id)) {

@@ -26,6 +26,7 @@ final class GroupChatEnvelope {
     required this.innerKind,
     required this.body,
     this.mentions = const {},
+    this.mentionTokens = const {},
   });
 
   /// The group the message belongs to.
@@ -45,6 +46,18 @@ final class GroupChatEnvelope {
   /// The members this message @-mentions, as Fingerprints.
   final Set<Fingerprint> mentions;
 
+  /// The text token each mention was written as, by member.
+  ///
+  /// [mentions] alone cannot be verified by the receiver: the token that
+  /// named a member is resolved against the *sender's* local names — a
+  /// remark only the sender has — so re-parsing the body with the
+  /// receiver's names finds nothing and the mention is lost. Carrying the
+  /// token itself lets the receiver check the body really contains
+  /// `@`[token] without knowing what the sender calls anybody. A member
+  /// mentioned without a token (an explicit set, not a parsed `@name`)
+  /// simply has no entry here.
+  final Map<Fingerprint, String> mentionTokens;
+
   /// The member Fingerprints a `mentions` JSON array names, or null when the
   /// value is not a list of Fingerprint hex strings.
   static Set<Fingerprint>? _mentionsFrom(Object? json) {
@@ -62,6 +75,32 @@ final class GroupChatEnvelope {
     return mentions;
   }
 
+  /// The member → token pairs an `att` JSON array names, or null when the
+  /// value is not a list of `{'f': hex, 't': name}` objects.
+  static Map<Fingerprint, String>? _mentionTokensFrom(Object? json) {
+    if (json == null) return const {};
+    if (json is! List) return null;
+    final tokens = <Fingerprint, String>{};
+    for (final entry in json) {
+      if (entry is! Map) return null;
+      final map = entry.cast<String, Object?>();
+      final fingerprint = map['f'];
+      final token = map['t'];
+      if (fingerprint is! String ||
+          token is! String ||
+          token.isEmpty ||
+          token.length > 128) {
+        return null;
+      }
+      try {
+        tokens[Fingerprint(fingerprint)] = token;
+      } on FormatException {
+        return null;
+      }
+    }
+    return tokens;
+  }
+
   /// This envelope as JSON.
   Map<String, Object?> toJson() => {
     'v': 1,
@@ -70,6 +109,11 @@ final class GroupChatEnvelope {
     'k': innerKind.wireName,
     'b': body,
     if (mentions.isNotEmpty) 'at': [for (final m in mentions) m.hex],
+    if (mentionTokens.isNotEmpty)
+      'att': [
+        for (final entry in mentionTokens.entries)
+          {'f': entry.key.hex, 't': entry.value},
+      ],
   };
 
   /// The envelope's JSON body, as it travels in a Transfer's `text`.
@@ -102,6 +146,10 @@ final class GroupChatEnvelope {
       if (mentions == null || mentions.length > kMaxGroupMembers) {
         return null;
       }
+      final mentionTokens = _mentionTokensFrom(json['att']);
+      if (mentionTokens == null || mentionTokens.length > kMaxGroupMembers) {
+        return null;
+      }
       final groupId = _requiredString(json, 'g');
       final messageId = _requiredString(json, 'm');
       if (!_isGroupId(groupId) || !_isMessageId(messageId)) return null;
@@ -111,6 +159,7 @@ final class GroupChatEnvelope {
         innerKind: inner,
         body: body as String? ?? '',
         mentions: mentions,
+        mentionTokens: mentionTokens,
       );
     } on Object {
       return null;
@@ -213,6 +262,7 @@ final class GroupPendingMessage {
     this.innerKind,
     this.body,
     this.mentions = const {},
+    this.mentionTokens = const {},
     this.filePath,
     this.names = const [],
     this.totalBytes = 0,
@@ -244,6 +294,10 @@ final class GroupPendingMessage {
   /// For a queued chat message, who it @-mentions.
   final Set<Fingerprint> mentions;
 
+  /// For a queued chat message, the token each mention was written as —
+  /// see [GroupChatEnvelope.mentionTokens].
+  final Map<Fingerprint, String> mentionTokens;
+
   /// For a queued file or image, the local path the bytes are read from on
   /// flush.
   final String? filePath;
@@ -274,6 +328,7 @@ final class GroupPendingMessage {
     innerKind: innerKind,
     body: body,
     mentions: mentions,
+    mentionTokens: mentionTokens,
     filePath: filePath,
     names: names,
     totalBytes: totalBytes,
@@ -291,6 +346,11 @@ final class GroupPendingMessage {
     if (innerKind != null) 'ik': innerKind!.wireName,
     if (body != null) 'b': body,
     if (mentions.isNotEmpty) 'at': [for (final m in mentions) m.hex],
+    if (mentionTokens.isNotEmpty)
+      'att': [
+        for (final entry in mentionTokens.entries)
+          {'f': entry.key.hex, 't': entry.value},
+      ],
     if (filePath != null) 'f': filePath,
     if (names.isNotEmpty) 'n': names,
     if (totalBytes > 0) 'z': totalBytes,
@@ -329,6 +389,10 @@ final class GroupPendingMessage {
           mentions.add(Fingerprint(entry));
         }
       }
+      final mentionTokens = GroupChatEnvelope._mentionTokensFrom(map['att']);
+      if (mentionTokens == null || mentionTokens.length > kMaxGroupMembers) {
+        return null;
+      }
       final rawNames = map['n'];
       final names = <String>[];
       if (rawNames != null) {
@@ -352,6 +416,7 @@ final class GroupPendingMessage {
         innerKind: innerKind,
         body: map['b'] as String?,
         mentions: mentions,
+        mentionTokens: mentionTokens,
         filePath: map['f'] as String?,
         names: names,
         totalBytes: map['z'] is int ? map['z'] as int : 0,

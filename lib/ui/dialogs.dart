@@ -8,6 +8,7 @@ import '../core/core.dart';
 import '../core/link_transfer/link_transfer.dart';
 import 'feedback.dart';
 import 'labels.dart';
+import 'presence.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'pickers.dart';
 import 'seams.dart';
@@ -950,7 +951,12 @@ class _CreateGroupDialogState extends State<_CreateGroupDialog> {
                         contentPadding: EdgeInsets.zero,
                         controlAffinity: ListTileControlAffinity.leading,
                         title: Text(peer.displayName),
-                        subtitle: peer.isConnected ? null : null,
+                        // An online member needs no footnote; an offline
+                        // one says when it was last seen, the same reading
+                        // the conversation list gives it.
+                        subtitle: peer.presence == PeerPresence.online
+                            ? null
+                            : Text(labelForPeerPresence(peer, l10n)),
                         value: _members.contains(peer.fingerprint),
                         onChanged: _busy
                             ? null

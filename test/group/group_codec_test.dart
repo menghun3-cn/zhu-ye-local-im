@@ -197,6 +197,45 @@ void main() {
       }
     });
 
+    test('round-trips mention tokens beside the fingerprints', () {
+      final withTokens = GroupChatEnvelope(
+        groupId: 'fedcba9876543210fedcba9876543210',
+        messageId: 'msg-2',
+        innerKind: PayloadKind.text,
+        body: '@老王 在吗',
+        mentions: {mentioned},
+        mentionTokens: {mentioned: '老王'},
+      );
+      final back = GroupChatEnvelope.tryDecode(withTokens.encode());
+      expect(back, isNotNull);
+      expect(back!.mentions, {mentioned});
+      expect(back.mentionTokens, {mentioned: '老王'});
+    });
+
+    test('rejects malformed mention tokens', () {
+      for (final att in [
+        'not-a-list',
+        ['not-a-map'],
+        [
+          {'f': 'bad-hex', 't': 'x'},
+        ],
+        [
+          {'f': mentioned.hex},
+        ],
+        [
+          {'f': mentioned.hex, 't': ''},
+        ],
+      ]) {
+        expect(
+          GroupChatEnvelope.tryDecode(
+            jsonEncode({...envelope().toJson(), 'att': att}),
+          ),
+          isNull,
+          reason: '$att',
+        );
+      }
+    });
+
     test('answers null for malformed input', () {
       expect(GroupChatEnvelope.tryDecode('plain text'), isNull);
       expect(GroupChatEnvelope.tryDecode('{"v":9}'), isNull);
@@ -291,8 +330,27 @@ void main() {
       expect(back.innerKind, PayloadKind.text);
       expect(back.body, 'queued words');
       expect(back.mentions, {mentioned});
+      expect(back.mentionTokens, isEmpty);
       expect(back.attempts, 0);
       expect(back.at, chat().at);
+    });
+
+    test('round-trips mention tokens on a queued chat entry', () {
+      final entry = GroupPendingMessage(
+        groupId: '0123456789abcdef0123456789abcdef',
+        messageId: 'm-2',
+        peer: peer,
+        kind: PayloadKind.group,
+        innerKind: PayloadKind.text,
+        body: '@老王 在吗',
+        mentions: {mentioned},
+        mentionTokens: {mentioned: '老王'},
+        at: DateTime.utc(2026),
+      );
+      final back = GroupPendingMessage.tryDecode(entry.toJson());
+      expect(back, isNotNull);
+      expect(back!.mentions, {mentioned});
+      expect(back.mentionTokens, {mentioned: '老王'});
     });
 
     test('round-trips a management entry and its attempts', () {

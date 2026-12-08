@@ -831,7 +831,7 @@ final class LocalTransferController {
   /// [PeerView.displayName] uses. A token that matches nobody mentions
   /// nobody, which is the honest answer: `@typo` is words, not a mention.
   Set<Fingerprint> mentionsInGroupText(String groupId, String text) =>
-      _mentionsInGroupText(groupId, text);
+      _mentionsInGroupText(groupId, text).keys.toSet();
 
   /// [mentionsInGroupText] with this Device counted as a possible mention.
   ///
@@ -841,9 +841,24 @@ final class LocalTransferController {
   /// answers to the alias this Device announces rather than to a PeerView
   /// that, by construction, does not list it.
   Set<Fingerprint> _verifiedMentionsInGroupText(String groupId, String text) =>
-      _mentionsInGroupText(groupId, text, includeSelf: true);
+      _mentionsInGroupText(groupId, text, includeSelf: true).keys.toSet();
 
-  Set<Fingerprint> _mentionsInGroupText(
+  /// The members [text] @-mentions, mapped to the name each was written
+  /// as, resolved against [record]'s roster.
+  ///
+  /// The composer has no picker: a mention is written `@alias` like it is
+  /// typed everywhere else, and this resolves the token against what each
+  /// member is called *here*. Matching is on the announced alias — the name
+  /// the sender sees and the name the receiver will see — falling back to
+  /// the address and then the fingerprint short form, the same order
+  /// [PeerView.displayName] uses. A token that matches nobody mentions
+  /// nobody, which is the honest answer: `@typo` is words, not a mention.
+  ///
+  /// The token travels with the fingerprint in the envelope's `att` field:
+  /// the name that matched is a *local* fact — a remark only this Device
+  /// knows — so the receiver could never reproduce the mapping, but it can
+  /// check the body really contains the token that was claimed.
+  Map<Fingerprint, String> _mentionsInGroupText(
     String groupId,
     String text, {
     bool includeSelf = false,
@@ -851,13 +866,13 @@ final class LocalTransferController {
     final record = _groups[groupId];
     if (record == null) return const {};
     final self = _requireLocal().profile.self;
-    final mentions = <Fingerprint>{};
+    final mentions = <Fingerprint, String>{};
     for (final member in record.members) {
       if (!includeSelf && member == self) continue;
       final names = _mentionNamesFor(member);
       for (final name in names) {
         if (_mentionsName(text, name)) {
-          mentions.add(member);
+          mentions[member] = name;
           break;
         }
       }
@@ -1005,20 +1020,26 @@ final class LocalTransferController {
     final recipients = {...op.members, ...?alsoNotify};
     for (final member in recipients) {
       if (member == self) continue;
+      final pending = GroupPendingMessage(
+        groupId: op.groupId,
+        messageId: op.eventId,
+        peer: member,
+        kind: PayloadKind.groupCtl,
+        body: body,
+        at: _clock(),
+      );
       final wired = _wired[member.hex];
       if (wired == null || !wired.session.handshake.groups) {
-        _enqueueGroup(
-          GroupPendingMessage(
-            groupId: op.groupId,
-            messageId: op.eventId,
-            peer: member,
-            kind: PayloadKind.groupCtl,
-            body: body,
-            at: _clock(),
-          ),
-        );
+        _enqueueGroup(pending);
         continue;
       }
+      // Queued before the Offer goes out, like a chat copy: an operation
+      // lost between send and settle would leave this Device and the
+      // member on different snapshots until the next change, and there
+      // may never be one.
+      _enqueueGroup(pending);
+      final key = _pendingKey(pending);
+      _groupSendsInFlight.add(key);
       try {
         final transfer = await wired.engine.sendEnvelope(
           kind: PayloadKind.groupCtl,
@@ -1032,28 +1053,9 @@ final class LocalTransferController {
           author: self,
           shownKind: PayloadKind.groupCtl,
         );
-        _watchGroupSend(
-          transfer,
-          GroupPendingMessage(
-            groupId: op.groupId,
-            messageId: op.eventId,
-            peer: member,
-            kind: PayloadKind.groupCtl,
-            body: body,
-            at: _clock(),
-          ),
-        );
+        _watchGroupSend(transfer, pending);
       } on Object catch (error) {
-        _enqueueGroup(
-          GroupPendingMessage(
-            groupId: op.groupId,
-            messageId: op.eventId,
-            peer: member,
-            kind: PayloadKind.groupCtl,
-            body: body,
-            at: _clock(),
-          ),
-        );
+        _groupSendsInFlight.remove(key);
         _notice(
           'a group update for ${op.groupId} could not be sent to '
           '${member.short()}: $error',
@@ -1085,12 +1087,24 @@ final class LocalTransferController {
     Set<Fingerprint> mentions = const {},
   }) async {
     final self = _requireLocal().profile.self;
+    // The tokens the mentions were written as, for the envelope's `att`
+    // field: re-resolved here rather than taken from the caller because the
+    // names that matched are a local fact, and only the text can say which
+    // token named which member. Mentions passed explicitly — outside what
+    // the body @-names — carry no token and are verified the old way.
+    final mentionTokens = body == null
+        ? const <Fingerprint, String>{}
+        : {
+            for (final entry in _mentionsInGroupText(record.id, body).entries)
+              if (mentions.contains(entry.key)) entry.key: entry.value,
+          };
     final envelope = GroupChatEnvelope(
       groupId: record.id,
       messageId: messageId,
       innerKind: innerKind,
       body: body ?? '',
       mentions: mentions,
+      mentionTokens: mentionTokens,
     ).encode();
     final mentionsList = mentions.toList();
     for (final member in record.members) {
@@ -1107,6 +1121,7 @@ final class LocalTransferController {
             file: file,
             appOwned: appOwned,
             mentions: mentions,
+            mentionTokens: mentionTokens,
           ),
         );
         continue;
@@ -1120,7 +1135,17 @@ final class LocalTransferController {
         file: file,
         appOwned: appOwned,
         mentions: mentions,
+        mentionTokens: mentionTokens,
       );
+      // Every copy is owed from the moment it is queued, online or not:
+      // `sendEnvelope` only writes the Offer, and a process that dies
+      // before the Transfer settles would otherwise leave the message
+      // nowhere — not in the history, not in the outbox. Queued first and
+      // marked in flight, the entry is what a restart flushes, and the
+      // receiver's message-id dedup makes a delivered-again copy harmless.
+      _enqueueGroup(pending);
+      final key = _pendingKey(pending);
+      _groupSendsInFlight.add(key);
       try {
         final transfer = file == null
             ? await wired.engine.sendEnvelope(
@@ -1142,7 +1167,7 @@ final class LocalTransferController {
         );
         _watchGroupSend(transfer, pending);
       } on Object catch (error) {
-        _enqueueGroup(pending);
+        _groupSendsInFlight.remove(key);
         _notice(
           'a group message for ${record.id} could not be sent to '
           '${member.short()}: $error',
@@ -1175,6 +1200,7 @@ final class LocalTransferController {
     File? file,
     bool appOwned = false,
     Set<Fingerprint> mentions = const {},
+    Map<Fingerprint, String> mentionTokens = const {},
   }) {
     final inline =
         innerKind == PayloadKind.text || innerKind == PayloadKind.emoji;
@@ -1189,6 +1215,7 @@ final class LocalTransferController {
       // bubble will show.
       body: inline ? body : null,
       mentions: mentions,
+      mentionTokens: mentionTokens,
       filePath: file?.path,
       names: file == null ? [innerKind.wireName] : [fileNameOf(file.path)],
       totalBytes: inline
@@ -1227,45 +1254,46 @@ final class LocalTransferController {
     }
   }
 
-  /// Re-queues [entry] when [transfer] does not complete.
+  /// Settles [entry]'s outbox copy against [transfer]'s outcome.
   ///
-  /// `sendEnvelope` only writes the Offer: whether the member actually got
-  /// the payload is the Transfer's outcome, which arrives later — a Session
-  /// that dies mid-transfer, a link that drops, a member that lets the offer
-  /// lapse. Without this the copy would be gone with no retry and no notice,
-  /// which is exactly the loss the outbox exists to prevent, and the online
-  /// member would be the *only* one a failure could silently lose. A
-  /// rejection is terminal instead: the member answered no, and asking
-  /// again on every sweep would only ask the same question twice.
+  /// The entry is already queued — every copy is owed from the moment it
+  /// is sent, so a crash between the Offer and the outcome still has the
+  /// message on record. What the outcome decides is only whether the debt
+  /// is paid: [TransferCompleted] and [TransferRejected] both retire the
+  /// entry (a rejection is an answer, and asking again on every sweep
+  /// would only ask the same question twice), while anything else leaves
+  /// it queued for the next flush — a Session that dies mid-transfer, a
+  /// link that drops, a member that lets the offer lapse.
   void _watchGroupSend(OutgoingTransfer transfer, GroupPendingMessage entry) {
+    final key = _pendingKey(entry);
     unawaited(
-      transfer.outcome.then((outcome) {
-        if (outcome is TransferCompleted) return;
-        if (outcome is TransferRejected) {
-          _notice(
-            'a group ${entry.kind == PayloadKind.groupCtl ? 'update' : 'message'} '
-            'for ${entry.groupId} was refused by ${entry.peer.short()}',
-          );
-          _notify();
-          unawaited(_persistHistory());
-          return;
-        }
-        _requeueGroup(entry);
-      }, onError: (Object _) => _requeueGroup(entry)),
+      transfer.outcome.then(
+        (outcome) {
+          _groupSendsInFlight.remove(key);
+          if (outcome is TransferCompleted) {
+            _groupOutbox.removeWhere((e) => _pendingKey(e) == key);
+            _notify();
+            unawaited(_persistHistory());
+            return;
+          }
+          if (outcome is TransferRejected) {
+            _groupOutbox.removeWhere((e) => _pendingKey(e) == key);
+            _notice(
+              'a group ${entry.kind == PayloadKind.groupCtl ? 'update' : 'message'} '
+              'for ${entry.groupId} was refused by ${entry.peer.short()}',
+            );
+            _notify();
+            unawaited(_persistHistory());
+            return;
+          }
+          _pendingSendFailed(entry);
+        },
+        onError: (Object _) {
+          _groupSendsInFlight.remove(key);
+          _pendingSendFailed(entry);
+        },
+      ),
     );
-  }
-
-  /// Puts a failed fresh send back in the outbox, bounded like any other.
-  void _requeueGroup(GroupPendingMessage entry) {
-    _enqueueGroup(entry);
-    _pruneGroupOutbox();
-    _notice(
-      'a group ${entry.kind == PayloadKind.groupCtl ? 'update' : 'message'} '
-      'for ${entry.groupId} could not be delivered to '
-      '${entry.peer.short()}; it will be retried',
-    );
-    _notify();
-    unawaited(_persistHistory());
   }
 
   /// Queues [entry] for its member, bounded the way the history is.
@@ -1554,6 +1582,7 @@ final class LocalTransferController {
       innerKind: inner,
       body: entry.body ?? '',
       mentions: entry.mentions,
+      mentionTokens: entry.mentionTokens,
     ).encode();
     final path = entry.filePath;
     final OutgoingTransfer transfer;
@@ -1622,42 +1651,55 @@ final class LocalTransferController {
     final existing = _groups[op.groupId];
     GroupRecord record;
     if (existing != null) {
-      if (op.seq <= existing.seq) return;
-      if (op.actor == existing.creator) {
-        record = op.record;
-      } else if (_isMemberLeaveOp(op, existing)) {
+      if (op.event.kind == GroupEventKind.leave) {
         // A leave is the one operation whose actor is not the creator, and
-        // [GroupOp.record] would crown the leaver with the creator's seat —
-        // the record has to be built with the creator it already had. The
-        // name and the dissolved flag come from the held record too, not
-        // from the operation: a leave changes the roster and nothing else.
+        // it is checked before the sequence gate: two members leaving in
+        // the same tick mint the same seq, so the second leave legitimately
+        // arrives with seq == existing.seq rather than strictly newer. The
+        // roster it produces is computed here, not trusted from the
+        // operation — "actor left" means the held roster minus the actor,
+        // whatever the sender claimed the rest of it was.
+        if (!_isMemberLeaveOp(op, existing)) {
+          _notice(
+            'ignored a group update for ${op.groupId} from '
+            '${op.actor.short()}: not a valid leave',
+          );
+          return;
+        }
         record = GroupRecord(
           id: op.groupId,
           name: existing.name,
           creator: existing.creator,
-          members: op.members,
+          members: existing.members.difference({op.actor}),
           seq: op.seq,
           dissolved: existing.dissolved,
         );
       } else {
-        _notice(
-          'ignored a group update for ${op.groupId} from '
-          '${op.actor.short()}: only the creator manages a group',
-        );
-        return;
+        if (op.seq <= existing.seq || op.seq > kMaxGroupSeq) return;
+        if (op.actor != existing.creator || !_groupOpInvariantsHold(op)) {
+          _notice(
+            'ignored a group update for ${op.groupId} from '
+            '${op.actor.short()}: only the creator manages a group',
+          );
+          return;
+        }
+        record = op.record;
       }
     } else {
       // The same adoption rule [_groupOpApplies] checks: a group this Device
       // was never in is not adopted — unless the op is the kind allowed to
       // birth or tombstone one. A leave is never adopted: its actor is not
-      // the creator, so the record it would build has the wrong one.
+      // the creator, so the record it would build has the wrong one. Any
+      // other operation naming this Device as a member is adopted whatever
+      // its kind: the first operation a Device sees may be an add, a
+      // rename or a remove just as easily as the create, and refusing those
+      // would lock a member out of a group it was legitimately told about.
       final selfMember = op.members.contains(self);
       final adoptable =
           op.event.kind != GroupEventKind.leave &&
           op.seq <= kMaxGroupSeq &&
-          (!selfMember
-              ? op.event.subjects.contains(self)
-              : op.event.kind == GroupEventKind.create || op.dissolved);
+          _groupOpInvariantsHold(op) &&
+          (selfMember || op.event.subjects.contains(self));
       if (!adoptable) {
         _notice(
           'ignored a group update for ${op.groupId}: this Device is not '
@@ -1666,10 +1708,26 @@ final class LocalTransferController {
         return;
       }
       if (_groups.length >= _maxGroups) {
-        _notice(
-          'ignored a group update for ${op.groupId}: too many groups held',
-        );
-        return;
+        // The cap exists so a peer cannot mint group ids until the map is
+        // a memory bill — but a flat refusal also locks this Device out of
+        // every *legitimate* group adopted afterwards. Records this Device
+        // is not in exist only so out-of-order operations can be sorted,
+        // so the oldest of those is the cheapest thing to give up.
+        String? victim;
+        for (final held in _groups.values) {
+          if (!held.members.contains(self) &&
+              (victim == null || held.seq < _groups[victim]!.seq)) {
+            victim = held.id;
+          }
+        }
+        if (victim == null) {
+          _notice(
+            'ignored a group update for ${op.groupId}: too many groups held',
+          );
+          return;
+        }
+        _groups.remove(victim);
+        _groupOutbox.removeWhere((entry) => entry.groupId == victim);
       }
       record = op.record;
     }
@@ -4229,14 +4287,14 @@ final class LocalTransferController {
       return;
     }
     // Mentions are claims the sender made, and a claim is only honoured
-    // when the message actually makes it: the declared set is intersected
-    // with what the body really @-names on this Device's roster, so a
-    // sender cannot light somebody's badge by declaring it. Anything still
-    // outside the roster is dropped rather than trusted.
-    final mentions = _verifiedMentionsInGroupText(
-      envelope.groupId,
-      envelope.body,
-    ).intersection(envelope.mentions);
+    // when the message actually makes it. Two kinds of evidence count: the
+    // `att` pairs, where the sender names the token each mention was
+    // written as and the body either contains it or it was never written —
+    // which is also what lets a remark only the sender knows still verify —
+    // and, for envelopes that carry no tokens, the body re-resolved against
+    // this Device's own names. Anything outside the roster is dropped
+    // rather than trusted.
+    final mentions = _verifiedEnvelopeMentions(envelope);
     _track(
       offer,
       peer,
@@ -4256,6 +4314,38 @@ final class LocalTransferController {
       unawaited(_acceptIntoDefault(offer, peer, landing));
     }
     _notify();
+  }
+
+  /// The mentions [envelope] actually earns, verified against its body.
+  ///
+  /// A declared fingerprint counts when either kind of evidence holds: an
+  /// `att` pair whose token appears in the body as a whole `@`-token — the
+  /// sender vouches for the spelling, so names only the sender knows still
+  /// verify — or a name this Device itself resolves in the body, which is
+  /// what envelopes from builds that predate `att` fall back to. Both are
+  /// intersected with the declared set and the roster, so a sender can
+  /// neither light a badge it did not write nor name somebody outside the
+  /// group.
+  Set<Fingerprint> _verifiedEnvelopeMentions(GroupChatEnvelope envelope) {
+    final group = _groups[envelope.groupId];
+    if (group == null) return const {};
+    final verified = <Fingerprint>{};
+    for (final entry in envelope.mentionTokens.entries) {
+      final member = entry.key;
+      if (!envelope.mentions.contains(member) ||
+          !group.members.contains(member)) {
+        continue;
+      }
+      if (mentionTokenRanges(envelope.body, [entry.value]).isNotEmpty) {
+        verified.add(member);
+      }
+    }
+    verified.addAll(
+      envelope.mentions.intersection(
+        _verifiedMentionsInGroupText(envelope.groupId, envelope.body),
+      ),
+    );
+    return verified;
   }
 
   /// An offer carrying a group management operation.
@@ -4315,8 +4405,17 @@ final class LocalTransferController {
     if (op.actor != peer) return false;
     final existing = _groups[op.groupId];
     if (existing != null) {
-      if (op.seq <= existing.seq) return false;
-      return op.actor == existing.creator || _isMemberLeaveOp(op, existing);
+      // The same order [_applyGroupOp] checks in: a leave is judged by its
+      // own rule — which tolerates the seq a concurrent leave shares —
+      // while every other operation must be strictly newer and inside the
+      // sequence bound, from the creator, and roster-sane.
+      if (op.event.kind == GroupEventKind.leave) {
+        return _isMemberLeaveOp(op, existing);
+      }
+      return op.seq > existing.seq &&
+          op.seq <= kMaxGroupSeq &&
+          op.actor == existing.creator &&
+          _groupOpInvariantsHold(op);
     }
     final self = _local?.profile.self;
     if (self == null) return false;
@@ -4325,50 +4424,57 @@ final class LocalTransferController {
     // is not its, and every honest operation that followed would be
     // refused as a non-creator's. The leaver itself needs no record — it
     // is out — and everyone else either already holds the group or will
-    // be told by a later operation that names it properly.
-    if (op.event.kind == GroupEventKind.leave || op.seq > kMaxGroupSeq) {
-      return false;
-    }
-    if (!op.members.contains(self)) {
-      // A record this Device is not in is only worth holding when the op
-      // is about this Device specifically — the remove or dissolve that
-      // took it out. Holding the record is what lets a later op correct it:
-      // an out-of-order create arriving after the remove it was superseded
-      // by must lose on seq, and it can only lose to a record that exists.
-      return op.event.subjects.contains(self);
-    }
-    // This Device would be a member of whatever is adopted, which means a
-    // live group can only be born from the operation that creates it — a
-    // rename, add or remove snapshot naming this Device is indistinguishable
-    // from a phantom group its sender invented. A dissolved snapshot is
-    // terminal, so it may be held as the history it claims to be.
-    return op.event.kind == GroupEventKind.create || op.dissolved;
+    // be told by a later operation that names it properly. Any other
+    // operation is adoptable when it names this Device — as a member, or
+    // as the subject of the change that took it out — because the first
+    // operation a Device sees may be an add or a remove just as easily as
+    // the create.
+    return op.event.kind != GroupEventKind.leave &&
+        op.seq <= kMaxGroupSeq &&
+        _groupOpInvariantsHold(op) &&
+        (op.members.contains(self) || op.event.subjects.contains(self));
   }
 
-  /// Whether [op] is exactly "[op.actor] left [existing]" — the one roster
-  /// change a non-creator may announce.
+  /// Whether [op]'s claimed roster is one a creator could honestly produce.
+  ///
+  /// Two invariants the wire format cannot express: the actor that would
+  /// become the record's creator must sit in the roster it announces —
+  /// [_changeGroup] refuses to remove the creator, so an operation without
+  /// it is forged — and every member must belong to the Owner Group, of
+  /// which a chat group is a named subset. Without these a peer could mint
+  /// a group containing Devices it has no trust relationship with, or one
+  /// whose creator seat belongs to nobody.
+  bool _groupOpInvariantsHold(GroupOp op) {
+    final local = _local;
+    if (local == null) return false;
+    return op.members.length <= kMaxGroupMembers &&
+        op.members.contains(op.actor) &&
+        op.members.every(local.profile.group.contains);
+  }
+
+  /// Whether [op] is "[op.actor] left [existing]" — the one roster change
+  /// a non-creator may announce.
   ///
   /// Verified field by field rather than trusted from the event label: the
-  /// actor must be a current member, the resulting roster must be the
-  /// current one minus exactly that actor, and everything a leave is *not*
-  /// allowed to touch — the name, the dissolved flag, and the sequence
-  /// number, which must be exactly the next one — must match what is
-  /// already held. Without the last checks a "leave" could rename the
-  /// group, dissolve it, or plant a sequence number no honest operation
-  /// would ever exceed, freezing the group against every later update.
+  /// actor must be a current member, everything a leave is *not* allowed to
+  /// touch — the name, the dissolved flag — must match what is already
+  /// held, and the sequence must be the next one or the one a concurrent
+  /// leave just took. The claimed roster is deliberately not compared: two
+  /// members leaving in the same tick each computed their roster from the
+  /// same stale snapshot, so the second leave's `members` still names the
+  /// first leaver — what matters is only that the actor is leaving, and
+  /// the receiver subtracts it from what it actually holds. A sequence far
+  /// ahead is refused because it would skip numbers honest operations
+  /// still need.
   static bool _isMemberLeaveOp(GroupOp op, GroupRecord existing) {
-    if (op.event.kind != GroupEventKind.leave ||
-        existing.dissolved ||
-        op.actor == existing.creator ||
-        !existing.members.contains(op.actor) ||
-        op.seq != existing.seq + 1 ||
-        op.name != existing.name ||
-        op.dissolved) {
-      return false;
-    }
-    final expected = existing.members.difference({op.actor});
-    return op.members.length == expected.length &&
-        op.members.containsAll(expected);
+    return op.event.kind == GroupEventKind.leave &&
+        !existing.dissolved &&
+        op.actor != existing.creator &&
+        existing.members.contains(op.actor) &&
+        op.seq >= existing.seq &&
+        op.seq <= existing.seq + 1 &&
+        op.name == existing.name &&
+        !op.dissolved;
   }
 
   /// Accepts a management offer. The operation was already applied when it

@@ -3498,6 +3498,90 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 2)));
 
+    test('a member added after the create converges like a founder', () async {
+      final (alice, bob, carol) = await trio();
+      final record = await alice.controller.createGroup(
+        name: 'Team',
+        members: {bob.fingerprint},
+      );
+      await until(
+        () => groupOn(bob, record.id) != null,
+        description: 'the create to reach Bob',
+        timeout: const Duration(seconds: 25),
+      );
+      // Carol was never in the create's roster: the add operation is the
+      // first she ever sees of the group, and it must be enough — the
+      // adoption rule cannot demand the create she never received.
+      expect(groupOn(carol, record.id), isNull);
+
+      await alice.controller.addGroupMembers(record.id, {carol.fingerprint});
+      await until(
+        () =>
+            groupOn(carol, record.id) != null &&
+            groupOn(carol, record.id)!.memberCount == 3,
+        description: 'the add to reach Carol',
+        timeout: const Duration(seconds: 25),
+      );
+      for (final device in [alice, bob, carol]) {
+        expect(groupOn(device, record.id)!.memberCount, 3);
+      }
+      // And the group actually works for her: a message she sends fans out.
+      await carol.controller.sendGroupText(record.id, 'hello all');
+      await until(
+        () =>
+            alice.controller.transfers.any(
+              (view) =>
+                  view.group == record.id &&
+                  view.text == 'hello all' &&
+                  view.peer == carol.fingerprint,
+            ) &&
+            bob.controller.transfers.any(
+              (view) =>
+                  view.group == record.id &&
+                  view.text == 'hello all' &&
+                  view.peer == carol.fingerprint,
+            ),
+        description: 'Carol\'s message to reach both members',
+        timeout: const Duration(seconds: 25),
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('two members leaving in the same tick both converge', () async {
+      final (alice, bob, carol) = await trio();
+      final record = await alice.controller.createGroup(
+        name: 'Team',
+        members: {bob.fingerprint, carol.fingerprint},
+      );
+      await until(
+        () =>
+            groupOn(bob, record.id) != null &&
+            groupOn(carol, record.id) != null,
+        description: 'the group to reach every member',
+        timeout: const Duration(seconds: 25),
+      );
+
+      // Both leaves are minted against the same seq: whichever arrives
+      // second shares a sequence number with the state it corrects, and
+      // must still be applied — a member that "left" but stayed on the
+      // roster forever is the bug this pins down.
+      await Future.wait([
+        bob.controller.leaveGroup(record.id),
+        carol.controller.leaveGroup(record.id),
+      ]);
+      await until(
+        () => groupOn(alice, record.id)?.memberCount == 1,
+        description: 'both leaves to reach Alice',
+        timeout: const Duration(seconds: 25),
+      );
+      await until(
+        () =>
+            groupOn(bob, record.id) == null &&
+            groupOn(carol, record.id) == null,
+        description: 'both leavers to be gone from their own lists',
+        timeout: const Duration(seconds: 25),
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     test(
       'a member leaves and the roster converges without the creator',
       () async {

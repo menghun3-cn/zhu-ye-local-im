@@ -759,7 +759,10 @@ class _ConversationViewState extends State<ConversationView> {
                             onAttach: canSend
                                 ? () => unawaited(_pickFiles())
                                 : null,
-                            onAttachFolder: canSend
+                            // A group carries no folders — the fan-out is
+                            // per file — so the folder affordance is absent
+                            // rather than silently staging nothing.
+                            onAttachFolder: canSend && widget.group == null
                                 ? () => unawaited(_pickFolder())
                                 : null,
                             onEmoji: canSend

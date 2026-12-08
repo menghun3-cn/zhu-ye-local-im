@@ -344,19 +344,27 @@ final class SecureLink {
     }
     // A peer new enough to carry its flags must confirm the ones it
     // announced: the Hello crossed before any key existed, so the sealed
-    // confirmation is the only place a flip shows. An old peer sends none
-    // and is held to the handshake it always had.
-    if (message.keepAlive != null || message.groups != null) {
-      final claimedKeepAlive = message.keepAlive ?? false;
-      final claimedGroups = message.groups ?? false;
-      if (claimedKeepAlive != theirs.keepAlive ||
-          claimedGroups != theirs.groups) {
-        throw HandshakeException(
-          'the peer confirmed different capabilities than it announced '
-          '(keepAlive $claimedKeepAlive vs ${theirs.keepAlive}, '
-          'groups $claimedGroups vs ${theirs.groups})',
-        );
-      }
+    // confirmation is the only place a flip shows. The groups flag is
+    // checked unconditionally — it did not exist before confirmations
+    // carried flags, so a peer that sends none is an old build whose honest
+    // answer is `false`, and a Hello claiming otherwise was flipped in
+    // transit. The keep-alive flag keeps the old rule: peers that
+    // predated carrying it announce the capability in Hello and cannot
+    // confirm it, so only a confirmation that actually carries the field
+    // is held to it.
+    final claimedGroups = message.groups ?? false;
+    if (claimedGroups != theirs.groups) {
+      throw HandshakeException(
+        'the peer confirmed different capabilities than it announced '
+        '(groups $claimedGroups vs ${theirs.groups})',
+      );
+    }
+    if (message.keepAlive != null &&
+        (message.keepAlive ?? false) != theirs.keepAlive) {
+      throw HandshakeException(
+        'the peer confirmed different capabilities than it announced '
+        '(keepAlive ${message.keepAlive} vs ${theirs.keepAlive})',
+      );
     }
   }
 
