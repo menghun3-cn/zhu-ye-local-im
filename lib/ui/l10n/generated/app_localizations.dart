@@ -815,7 +815,7 @@ abstract class AppLocalizations {
   /// No description provided for @messageUnsentHint.
   ///
   /// In en, this message translates to:
-  /// **'Not sent — tap to resend'**
+  /// **'Not sent — goes out on its own when they\'re back; tap to resend now'**
   String get messageUnsentHint;
 
   /// No description provided for @resendMessageTitle.
@@ -827,7 +827,7 @@ abstract class AppLocalizations {
   /// No description provided for @resendMessageBody.
   ///
   /// In en, this message translates to:
-  /// **'It was not delivered. Resend it now?'**
+  /// **'It was not delivered. It will send itself when they\'re back — resend it now?'**
   String get resendMessageBody;
 
   /// No description provided for @resend.

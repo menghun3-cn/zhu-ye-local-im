@@ -45,8 +45,14 @@ toast，因为把它们排进草稿会把 bug 藏在草稿后面。暂存的每�
 **重发是一次新的发送，不是原地改状态。** `resendMessage` 先移除草稿，
 再走 `sendText`/`sendFile`/`sendImage`/`sendAppOwnedImage` 这几扇和新发送
 相同的门，真实的 `Transfer` 出现在会话最新的一端。任何失败——对端仍离线、
-文件已被移动——都会把草稿放回去，并如实说出失败。草稿的 id 命名的是那次
-尝试，Transfer 的 id 命名的是那次送达，两者刻意不同。
+文件已被移动——都会把草稿放回它离开时的槽位，让重试永远不越过更旧的草稿，
+并如实说出失败。草稿已不在队列不再是错误：自动冲刷或更早的重发已经送达
+了它，或者它被删了。草稿的 id 命名的是那次尝试，Transfer 的 id 命名的
+是那次送达，两者刻意不同。
+
+这个点按是兜底而非唯一路径：每次 Session 建立会先经同一条路径把对端
+的草稿自动送出——见[草稿在 Session 建立时自行送出](2026-12-08-a-draft-flushes-when-a-session-opens.zh.md)。
+`resendMessage` 留给自动那一趟送不出去的东西。
 
 **草稿随会话一起消亡。** `deleteMessage`、`clearConversation` 和
 `deleteConversation` 都把草稿和其余记录一起带走，最后一个还会把
@@ -82,12 +88,15 @@ Transfer。*开始之后*失败的发送（对端传输中掉线）仍走普通�
 
 **代价。** `transfers` 现在合并三个来源，每个 `TransferView` 的消费者都
 要尊重新旗标——`send == null` 且 `unsent == true` 是契约。文件被移动或
-删除的草稿在重发时才失败，而不是排队时：`queueUnsentMessage` 存的是路径
-而不是「字节还在」的承诺，草稿放回加 toast 是诚实的答案。
+删除的草稿在送达时——自动冲刷或手动重发——才失败，而不是排队时：
+`queueUnsentMessage` 存的是路径而不是「字节还在」的承诺，草稿放回加
+toast 是诚实的答案。
 
 **测试。** `test/history/unsent_message_test.dart` 钉住编解码——往返，
 以及手改可能产生的畸形形状。`test/app/app_controller_test.dart` 的
 `unsent messages` 组用分属不同 beacon 网络的真实配对 Device 钉住行为：
-排队、离线重发后恢复、连上后重发送达、经 `MemoryMessageStore` 的重启
-持久化、删除、参数拒绝。`test_flutter/ui/unsent_message_test.dart` 钉住
+排队、离线重发后恢复、Session 建立后无需点按即送达、书写顺序——包括
+重发失败之后——重发与自动冲刷抢跑时只送一次、重启后恢复的草稿在随后的
+Session 上冲刷、文件缺失时保持排队直至恢复并手动重发、经
+`MemoryMessageStore` 的重启持久化、删除、参数拒绝。`test_flutter/ui/unsent_message_test.dart` 钉住
 界面：标记、对话框、取消让草稿继续欠着，以及文件草稿报出自己的名字。

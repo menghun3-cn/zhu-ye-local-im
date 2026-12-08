@@ -465,13 +465,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageUnsent => 'Not sent';
 
   @override
-  String get messageUnsentHint => 'Not sent — tap to resend';
+  String get messageUnsentHint =>
+      'Not sent — goes out on its own when they\'re back; tap to resend now';
 
   @override
   String get resendMessageTitle => 'Resend this message?';
 
   @override
-  String get resendMessageBody => 'It was not delivered. Resend it now?';
+  String get resendMessageBody =>
+      'It was not delivered. It will send itself when they\'re back — resend it now?';
 
   @override
   String get resend => 'Resend';
