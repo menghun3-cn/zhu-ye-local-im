@@ -181,9 +181,11 @@ class _ConversationsPageState extends State<ConversationsPage> {
 
   /// A conversation worth a row.
   ///
-  /// The pair of a peer and what makes it listable — kept together because the
-  /// list is sorted by name, and a name comes from the peer while the reason
-  /// comes from the history.
+  /// The pair of a conversation key and what makes it listable — kept together
+  /// because the list is sorted by name, and a name comes from the peer or the
+  /// group while the reason comes from the history. Exactly one of [peer] and
+  /// [group] is set: a direct conversation is keyed by the peer's Fingerprint
+  /// hex, a group one by its `g:`-prefixed id.
   List<_Conversation> _conversationsOf(LocalTransferController controller) {
     // Peers are the spine, not the transfers: a peer that is connected but has
     // never exchanged anything still belongs here, because the first thing a
@@ -202,25 +204,49 @@ class _ConversationsPageState extends State<ConversationsPage> {
       final history = controller.transfers
           .where(
             (view) =>
+                view.group == null &&
                 view.peer == peer.fingerprint &&
                 view.kind != PayloadKind.clipboard,
           )
           .toList();
       final waiting = history.where((view) => view.needsDecision).isNotEmpty;
       entries.add(
-        _Conversation(peer: peer, history: history, waiting: waiting),
+        _Conversation(
+          key: peer.fingerprint.hex,
+          peer: peer,
+          history: history,
+          waiting: waiting,
+        ),
+      );
+    }
+    // Groups sit in the same list as the direct conversations, keyed the way
+    // the controller keys them — including dissolved ones, whose rows stay so
+    // their read-only history stays reachable.
+    for (final group in controller.groups) {
+      final key = groupConversationKey(group.id);
+      final history = controller.transfers
+          .where(
+            (view) =>
+                conversationKeyOf(view) == key &&
+                view.kind != PayloadKind.clipboard,
+          )
+          .toList();
+      final waiting = history.where((view) => view.needsDecision).isNotEmpty;
+      entries.add(
+        _Conversation(
+          key: key,
+          group: group,
+          history: history,
+          waiting: waiting,
+        ),
       );
     }
     entries.sort((a, b) {
-      // Connected first, then whoever is waiting on an answer, then by name:
+      // Live first, then whoever is waiting on an answer, then by name:
       // the two things a user acts on lead, and the rest is alphabetical.
-      if (a.peer.isConnected != b.peer.isConnected) {
-        return a.peer.isConnected ? -1 : 1;
-      }
+      if (a.isLive != b.isLive) return a.isLive ? -1 : 1;
       if (a.waiting != b.waiting) return a.waiting ? -1 : 1;
-      return a.peer.displayName.toLowerCase().compareTo(
-        b.peer.displayName.toLowerCase(),
-      );
+      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
     });
     return entries;
   }
@@ -245,16 +271,17 @@ class _ConversationsPageState extends State<ConversationsPage> {
     // whether the fallback exists at all — see its doc.
     final remembered =
         widget.restoresLastConversation && _untouched && _selected == null
-        ? controller.lastConversation?.hex
+        ? controller.lastConversationKey
         : null;
     final wanted = _selected ?? remembered;
 
     // A selection that is no longer in the list is dropped rather than kept as
     // a dangling pane: showing a conversation the list no longer offers would
-    // leave the header unable to say what it is.
+    // leave the header unable to say what it is. The key covers both kinds —
+    // a peer's fingerprint hex or a `g:`-prefixed group id.
     _Conversation? selected;
     for (final entry in conversations) {
-      if (entry.peer.fingerprint.hex == wanted) {
+      if (entry.key == wanted) {
         selected = entry;
         break;
       }
@@ -285,10 +312,10 @@ class _ConversationsPageState extends State<ConversationsPage> {
     // a switch away before it fires does not mark a conversation nobody is
     // looking at.
     if (current != null && widget.isVisible) {
-      final peer = current.peer.fingerprint;
+      final key = current.key;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.isVisible) {
-          unawaited(controller.markConversationOpened(peer));
+          unawaited(controller.markConversationKeyOpened(key));
         }
       });
     }
@@ -303,24 +330,16 @@ class _ConversationsPageState extends State<ConversationsPage> {
       }
       return Column(
         children: [
-          _PaneHeader(
-            title: describePeerTitle(current.peer),
-            subtitle: describePeerConnection(current.peer, l10n),
-            peer: current.peer.fingerprint,
-            presence: current.peer.presence,
+          _headerFor(
+            context,
+            current,
+            l10n,
             onBack: () => setState(() {
               _selected = null;
               _untouched = false;
             }),
           ),
-          Expanded(
-            child: ConversationView(
-              key: ValueKey(current.peer.fingerprint.hex),
-              peer: current.peer.fingerprint,
-              defaultIncomingDirectory: widget.defaultIncomingDirectory,
-              autoFocusComposer: focusComposer,
-            ),
-          ),
+          Expanded(child: _viewFor(current, autoFocusComposer: focusComposer)),
         ],
       );
     }
@@ -369,24 +388,10 @@ class _ConversationsPageState extends State<ConversationsPage> {
                         child: HintText(l10n.conversationPickOne),
                       ),
                     )
-                  : ConversationView(
-                      // Keyed by peer so switching conversations rebuilds the
-                      // composer and the scroll position rather than carrying
-                      // the previous one's over.
-                      key: ValueKey(current.peer.fingerprint.hex),
-                      peer: current.peer.fingerprint,
-                      defaultIncomingDirectory: widget.defaultIncomingDirectory,
+                  : _viewFor(
+                      current,
                       autoFocusComposer: focusComposer,
-                      header: _PaneHeader(
-                        title: describePeerTitle(current.peer),
-                        // The port, and — when the Session has gone — that it
-                        // has. A conversation outlives its Session, so this is
-                        // the only place that says whether typing here would
-                        // reach anybody.
-                        subtitle: describePeerConnection(current.peer, l10n),
-                        peer: current.peer.fingerprint,
-                        presence: current.peer.presence,
-                      ),
+                      header: _headerFor(context, current, l10n),
                     ),
             ),
           ],
@@ -433,6 +438,70 @@ class _ConversationsPageState extends State<ConversationsPage> {
     );
   }
 
+  /// The strip above the conversation pane, for whichever kind [entry] is.
+  ///
+  /// A direct conversation's header is the peer's — name, reachability, the
+  /// Session detail and the peer's menu. A group's is its own: the group name,
+  /// a count of members online, the dissolved badge when there is one, and the
+  /// group menu — which is where the creator's management actions live.
+  Widget _headerFor(
+    BuildContext context,
+    _Conversation entry,
+    AppLocalizations l10n, {
+    VoidCallback? onBack,
+  }) {
+    final peer = entry.peer;
+    if (peer != null) {
+      return _PaneHeader(
+        title: describePeerTitle(peer),
+        // The port, and — when the Session has gone — that it has. A
+        // conversation outlives its Session, so this is the only place that
+        // says whether typing here would reach anybody.
+        subtitle: describePeerConnection(peer, l10n),
+        peer: peer.fingerprint,
+        presence: peer.presence,
+        onBack: onBack,
+      );
+    }
+    final group = entry.group!;
+    return _PaneHeader(
+      title: group.name,
+      subtitle: group.dissolved
+          ? '${l10n.groupMembersSummary(group.memberCount, group.onlineCount)} · ${l10n.groupDissolvedBadge}'
+          : l10n.groupMembersSummary(group.memberCount, group.onlineCount),
+      group: group,
+      statusLabel: group.dissolved ? l10n.groupDissolvedBadge : null,
+      onBack: onBack,
+    );
+  }
+
+  /// The conversation body for [entry], keyed so that switching conversations
+  /// rebuilds the composer and the scroll position rather than carrying the
+  /// previous one's over.
+  Widget _viewFor(
+    _Conversation entry, {
+    required bool autoFocusComposer,
+    Widget? header,
+  }) {
+    final peer = entry.peer;
+    if (peer != null) {
+      return ConversationView(
+        key: ValueKey(entry.key),
+        peer: peer.fingerprint,
+        defaultIncomingDirectory: widget.defaultIncomingDirectory,
+        autoFocusComposer: autoFocusComposer,
+        header: header,
+      );
+    }
+    return ConversationView(
+      key: ValueKey(entry.key),
+      group: entry.group,
+      defaultIncomingDirectory: widget.defaultIncomingDirectory,
+      autoFocusComposer: autoFocusComposer,
+      header: header,
+    );
+  }
+
   /// The list of conversations, with [selected] marked when it is present.
   Widget _list(
     BuildContext context,
@@ -459,7 +528,9 @@ class _ConversationsPageState extends State<ConversationsPage> {
               fillColor: colors.surfaceSunken,
               hintText: l10n.searchConversations,
               prefixIcon: const Icon(Icons.search, size: 19),
-              suffixIconConstraints: const BoxConstraints(maxWidth: 96),
+              // Three 48px buttons when a query shows the clear affordance
+              // (clear, new group, connect by address); two otherwise.
+              suffixIconConstraints: const BoxConstraints(maxWidth: 144),
               suffixIcon: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -472,6 +543,14 @@ class _ConversationsPageState extends State<ConversationsPage> {
                       },
                       icon: const Icon(Icons.close, size: 18),
                     ),
+                  IconButton(
+                    tooltip: l10n.newGroup,
+                    onPressed: () => showCreateGroupDialog(
+                      context,
+                      ControllerScope.of(context),
+                    ),
+                    icon: const Icon(Icons.group_add_outlined, size: 20),
+                  ),
                   IconButton(
                     tooltip: l10n.connectByAddress,
                     onPressed: () =>
@@ -509,17 +588,28 @@ class _ConversationsPageState extends State<ConversationsPage> {
                   itemCount: visible.length,
                   itemBuilder: (context, index) {
                     final entry = visible[index];
+                    if (entry.group != null) {
+                      return _GroupTile(
+                        entry: entry,
+                        l10n: l10n,
+                        selected: entry.key == selected?.key,
+                        unread: controller.unreadCountIn(entry.key),
+                        controller: controller,
+                        onContextMenu: (position) =>
+                            _showGroupMenu(context, entry.group!, position),
+                        onTap: () => _open(entry.key),
+                      );
+                    }
+                    final peer = entry.peer!;
                     return _ConversationTile(
                       entry: entry,
                       l10n: l10n,
-                      selected:
-                          entry.peer.fingerprint.hex ==
-                          selected?.peer.fingerprint.hex,
-                      unread: controller.unreadCount(entry.peer.fingerprint),
+                      selected: entry.key == selected?.key,
+                      unread: controller.unreadCountIn(entry.key),
                       controller: controller,
                       onContextMenu: (position) =>
-                          _showConversationMenu(context, entry.peer, position),
-                      onTap: () => _open(entry.peer.fingerprint),
+                          _showConversationMenu(context, peer, position),
+                      onTap: () => _open(entry.key),
                     );
                   },
                 ),
@@ -536,9 +626,11 @@ class _ConversationsPageState extends State<ConversationsPage> {
     final needle = query.toLowerCase();
     final answer = <_Conversation>[];
     for (final entry in conversations) {
-      final nameMatches =
-          _titleFor(entry.peer).toLowerCase().contains(needle) ||
-          entry.peer.displayName.toLowerCase().contains(needle);
+      // The row's name is the peer's or the group's; a direct row also
+      // answers to the peer's display name the way it always has.
+      final title = entry.title.toLowerCase();
+      final peerName = entry.peer?.displayName.toLowerCase() ?? '';
+      final nameMatches = title.contains(needle) || peerName.contains(needle);
       TransferView? matched;
       for (final view in entry.history) {
         final text = view.text?.toLowerCase();
@@ -553,7 +645,9 @@ class _ConversationsPageState extends State<ConversationsPage> {
       if (!nameMatches && matched == null) continue;
       answer.add(
         _Conversation(
+          key: entry.key,
           peer: entry.peer,
+          group: entry.group,
           history: entry.history,
           waiting: entry.waiting,
           preview: matched,
@@ -563,22 +657,23 @@ class _ConversationsPageState extends State<ConversationsPage> {
     return answer;
   }
 
-  /// Opens [peer]'s conversation, and records that it has been read.
+  /// Opens the conversation keyed [key], and records that it has been read.
   ///
   /// The mark is made here rather than from the conversation's own `build`,
   /// because "the user is looking at it" is a fact about this list's selection
   /// and not about the widget below it: a conversation that was rebuilt while
   /// the user was on another surface — which the shell's `IndexedStack` does
-  /// every time the controller ticks — is not being read by anybody.
-  void _open(Fingerprint peer) {
+  /// every time the controller ticks — is not being read by anybody. The key
+  /// covers both kinds: a peer's fingerprint hex or a `g:`-prefixed group id.
+  void _open(String key) {
     setState(() {
-      _selected = peer.hex;
+      _selected = key;
       // Picking a row is the user choosing where to type next. The existing
       // auto-focus edge sends the caret to the new composer without making a
       // second click necessary.
       _focusComposer = true;
     });
-    unawaited(ControllerScope.of(context).markConversationOpened(peer));
+    unawaited(ControllerScope.of(context).markConversationKeyOpened(key));
   }
 
   /// Opens the list's context menu where the pointer or long press started.
@@ -629,6 +724,93 @@ class _ConversationsPageState extends State<ConversationsPage> {
     await _confirmDeleteConversation(context, peer.fingerprint);
   }
 
+  /// Opens the list's context menu for a group row.
+  ///
+  /// The same one-step-before-destructive shape as the peer menu: clear the
+  /// read history while keeping the group, or delete the whole conversation.
+  /// Rename and membership live on the group's own header menu instead, where
+  /// they sit beside the management actions they belong with.
+  Future<void> _showGroupMenu(
+    BuildContext context,
+    GroupView group,
+    Offset position,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    final overlay = Overlay.of(context).context.findRenderObject();
+    final size = overlay is RenderBox
+        ? overlay.size
+        : MediaQuery.sizeOf(context);
+    final chosen = await showMenu<_GroupListAction>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        size.width - position.dx,
+        size.height - position.dy,
+      ),
+      items: [
+        PopupMenuItem(
+          value: _GroupListAction.clear,
+          child: Text(l10n.clearConversation),
+        ),
+        PopupMenuItem(
+          value: _GroupListAction.delete,
+          child: Text(l10n.deleteConversation),
+        ),
+      ],
+    );
+    if (!context.mounted) return;
+    final controller = ControllerScope.of(context);
+    if (chosen == _GroupListAction.clear) {
+      await guarded(context, () => controller.clearGroupConversation(group.id));
+      return;
+    }
+    if (chosen != _GroupListAction.delete) return;
+    await _confirmDeleteGroup(context, group);
+  }
+
+  /// Confirms, then removes the group conversation.
+  ///
+  /// Deleting a group conversation is the composite
+  /// [LocalTransferController.deleteGroupConversation]: it clears the history
+  /// first, then takes the group record itself away — which is why the
+  /// confirmation names both halves rather than just the messages.
+  Future<void> _confirmDeleteGroup(
+    BuildContext context,
+    GroupView group,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    final controller = ControllerScope.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.deleteConversationConfirmTitle),
+        content: Text(l10n.deleteConversationConfirmBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.deleteConversation),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.deleteGroupConversation(group.id);
+      if (mounted) {
+        setState(() {
+          if (_selected == groupConversationKey(group.id)) {
+            _selected = null;
+            _untouched = false;
+          }
+        });
+      }
+    }
+  }
+
   /// Confirms, then hard-deletes the conversation with [peer].
   ///
   /// This is the composite `deleteConversation`: it also forgets the Device,
@@ -672,22 +854,36 @@ class _ConversationsPageState extends State<ConversationsPage> {
   }
 }
 
-/// One peer, and the reason it has a row.
+/// One conversation, and the reason it has a row.
+///
+/// Exactly one of [peer] and [group] is set: a direct conversation is keyed by
+/// the peer's Fingerprint hex and carries the [PeerView]; a group one is keyed
+/// by its `g:`-prefixed id and carries the [GroupView]. The key is what the
+/// list selects by, what unread counts are kept under, and what
+/// [ConversationView] is keyed by — all three answer the same question.
 class _Conversation {
   const _Conversation({
-    required this.peer,
+    required this.key,
+    this.peer,
+    this.group,
     required this.history,
     required this.waiting,
     this.preview,
   });
 
-  /// The Device on the other end.
-  final PeerView peer;
+  /// The conversation key: a peer's fingerprint hex, or `g:<id>` for a group.
+  final String key;
 
-  /// Everything exchanged with it, newest first, clipboard aside.
+  /// The Device on the other end, for a direct conversation.
+  final PeerView? peer;
+
+  /// The group, for a group conversation.
+  final GroupView? group;
+
+  /// Everything exchanged here, newest first, clipboard aside.
   final List<TransferView> history;
 
-  /// Whether something from this peer is waiting on an answer.
+  /// Whether something here is waiting on an answer.
   final bool waiting;
 
   /// The message a search matched, when the row is being drawn for a search.
@@ -696,12 +892,16 @@ class _Conversation {
   /// The last thing said, for the one-line summary a row shows.
   TransferView? get latest => history.isEmpty ? null : history.first;
 
+  /// What the row is called: the peer's title or the group's name.
+  String get title => peer != null ? describePeerTitle(peer!) : group!.name;
+
   /// Whether this is a conversation the user could open right now.
   ///
-  /// A Session is what makes a conversation a place to type; without one there
-  /// is nothing on the other pane but the history, and the row's job is to
-  /// offer the button that opens it.
-  bool get isLive => peer.isConnected;
+  /// A direct conversation is live while its Session is; a group's is live
+  /// while more than this Device alone is reachable in it — a group whose
+  /// only member is this one has history but nowhere to send.
+  bool get isLive =>
+      peer != null ? peer!.isConnected : (group?.onlineCount ?? 0) > 1;
 }
 
 /// A row in the conversation list: who it is, where it got to, and what can be
@@ -747,7 +947,9 @@ class _ConversationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = WeChatColors.of(context);
-    final peer = entry.peer;
+    // This tile only ever draws a direct conversation; group rows go through
+    // [_GroupTile]. The non-null assertion is the row builder's contract.
+    final peer = entry.peer!;
     final latest = entry.preview ?? entry.latest;
     final action = _actionFor(peer);
     final presenceLabel = labelForPeerPresence(peer, l10n);
@@ -1024,9 +1226,232 @@ class _ConversationTile extends StatelessWidget {
   /// A dial that fails throws through [guarded], which reports it, and nothing
   /// moves: the row stays where it was, still offering the same button.
   Future<void> _connect(BuildContext context) async {
-    await controller.connect(entry.peer.fingerprint);
+    await controller.connect(entry.peer!.fingerprint);
   }
 }
+
+/// A row in the conversation list for a group.
+///
+/// The peer tile's shape with the peer facts swapped for group ones: the
+/// avatar is seeded by the group id, the corner word is how many members are
+/// reachable, and the preview names who said the last thing — a group line
+/// without its author is a sentence nobody can place.
+class _GroupTile extends StatelessWidget {
+  const _GroupTile({
+    required this.entry,
+    required this.l10n,
+    required this.selected,
+    required this.unread,
+    required this.controller,
+    required this.onTap,
+    required this.onContextMenu,
+  });
+
+  final _Conversation entry;
+  final AppLocalizations l10n;
+  final bool selected;
+
+  /// How many messages in this group the user has not read.
+  final int unread;
+
+  /// Resolves a message author's Fingerprint to the name the peer list gives
+  /// it, for the preview's "who said it" prefix.
+  final LocalTransferController controller;
+
+  final VoidCallback onTap;
+  final ValueChanged<Offset> onContextMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = WeChatColors.of(context);
+    final group = entry.group!;
+    final latest = entry.preview ?? entry.latest;
+    final stamp = _stampFor(latest);
+    // The same unread rule the peer row follows: the count leads the preview,
+    // and an unread row is louder without needing a badge of its own.
+    final loud = unread > 0;
+    final previewColour = loud ? colors.bubbleText : colors.secondaryText;
+
+    return ConversationRow(
+      selected: selected,
+      onTap: onTap,
+      onContextMenu: onContextMenu,
+      // Named by the group so a test can reach this row and not its neighbours.
+      peer: group.name,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: WeChat.conversationRowPadding,
+          vertical: WeChat.conversationRowVPadding,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Avatar(name: group.name, seed: group.id),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          group.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: WeChat.fontSizeTitle,
+                            color: colors.bubbleText,
+                            fontWeight: loud
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      if (group.dissolved) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          l10n.groupDissolvedBadge,
+                          style: TextStyle(
+                            fontSize: WeChat.fontSizeMeta,
+                            color: colors.secondaryText,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _previewFor(latest),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: WeChat.fontSizePreview,
+                      color: previewColour,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: WeChat.conversationListWidth * 0.42,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Tooltip(
+                    message: l10n.groupMembersSummary(
+                      group.memberCount,
+                      group.onlineCount,
+                    ),
+                    child: Text(
+                      l10n.groupMembersSummary(
+                        group.memberCount,
+                        group.onlineCount,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: TextStyle(
+                        fontSize: WeChat.railLabelSize,
+                        color: colors.secondaryText,
+                      ),
+                    ),
+                  ),
+                  if (stamp != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      stamp,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: WeChat.fontSizeMeta,
+                        color: colors.secondaryText,
+                      ),
+                    ),
+                  ],
+                  if (entry.waiting) ...[
+                    const SizedBox(height: 2),
+                    Badge(
+                      label: const Icon(Icons.download, size: 12),
+                      backgroundColor: colors.danger,
+                      child: const SizedBox(width: 24),
+                    ),
+                  ] else if (latest != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      latest.groupQueued
+                          ? l10n.messageGroupQueued
+                          : latest.unsent
+                          ? l10n.messageUnsent
+                          : labelForState(latest.state, l10n),
+                      style: TextStyle(
+                        fontSize: WeChat.fontSizeMeta,
+                        color: colors.secondaryText,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The time in the row's top-right corner — the last thing said, the same
+  /// rule the peer row's clock follows.
+  String? _stampFor(TransferView? latest) {
+    final when = latest?.at;
+    if (when == null) return null;
+    return describeLastSeen(when, l10n);
+  }
+
+  /// The second line: how many are waiting, then who said what last.
+  String _previewFor(TransferView? latest) {
+    final preview = _summaryOf(latest);
+    if (unread <= 0) return preview;
+    return '${l10n.conversationUnread(unread)} $preview';
+  }
+
+  /// The last thing said in the group, prefixed by its author.
+  ///
+  /// A group row's preview is a sentence out of a crowd: "张三: 收到文件了"
+  /// answers both "what" and "who", where the bare text would leave the
+  /// second question to the conversation itself.
+  String _summaryOf(TransferView? latest) {
+    if (latest == null) {
+      return l10n.groupMembersSummary(
+        entry.group!.memberCount,
+        entry.group!.onlineCount,
+      );
+    }
+    final text = latest.text;
+    if (latest.kind == PayloadKind.text &&
+        text != null &&
+        text.isNotEmpty &&
+        latest.group != null) {
+      final author = describeGroupMember(latest.peer, controller);
+      return '$author: ${text.replaceAll(RegExp(r'\s+'), ' ')}';
+    }
+    final summary = switch (latest.kind) {
+      PayloadKind.image =>
+        latest.names.isEmpty
+            ? l10n.kindImages
+            : '[${l10n.kindImages}] ${latest.names.first}',
+      _ when latest.names.isNotEmpty => latest.names.first,
+      _ => labelForKind(latest.kind, l10n),
+    };
+    if (latest.group == null) return summary;
+    return '${describeGroupMember(latest.peer, controller)}: $summary';
+  }
+}
+
+enum _GroupListAction { clear, delete }
 
 /// The row's primary line.
 ///
@@ -1211,15 +1636,23 @@ class _PaneHeader extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.peer,
+    this.group,
+    this.statusLabel,
     this.onBack,
-    required this.presence,
+    this.presence,
   });
 
   final String title;
   final String? subtitle;
 
   /// The conversation this header belongs to, when there is a menu to offer.
+  /// Exactly one of [peer] and [group] is set.
   final Fingerprint? peer;
+  final GroupView? group;
+
+  /// A word shown where a peer's reachability would be, for a conversation
+  /// that has no single reachability — a group's "已解散" badge.
+  final String? statusLabel;
 
   /// Shown as a leading back button on a narrow window, where the list and the
   /// conversation are the same screen.
@@ -1228,8 +1661,9 @@ class _PaneHeader extends StatelessWidget {
   /// The peer's reachability, drawn as a word beside the title. It lives on
   /// the title line rather than in [subtitle] because the subtitle is the
   /// Session detail — the port — and folding "离线" into it made the same
-  /// state say two different things in two different places.
-  final PeerPresence presence;
+  /// state say two different things in two different places. Null for a group,
+  /// whose members come and go independently.
+  final PeerPresence? presence;
 
   @override
   Widget build(BuildContext context) {
@@ -1271,18 +1705,27 @@ class _PaneHeader extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        labelForPresenceState(presence, l10n),
-                        style: TextStyle(
-                          fontSize: WeChat.fontSizeMeta,
-                          color: presence == PeerPresence.online
-                              ? colors.brandStrong
-                              : colors.secondaryText,
-                          fontWeight: presence == PeerPresence.online
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+                      if (statusLabel != null)
+                        Text(
+                          statusLabel!,
+                          style: TextStyle(
+                            fontSize: WeChat.fontSizeMeta,
+                            color: colors.secondaryText,
+                          ),
+                        )
+                      else if (presence != null)
+                        Text(
+                          labelForPresenceState(presence!, l10n),
+                          style: TextStyle(
+                            fontSize: WeChat.fontSizeMeta,
+                            color: presence == PeerPresence.online
+                                ? colors.brandStrong
+                                : colors.secondaryText,
+                            fontWeight: presence == PeerPresence.online
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                   if (subtitle != null)
@@ -1300,6 +1743,12 @@ class _PaneHeader extends StatelessWidget {
             if (peer != null)
               ConversationMenuButton(
                 peer: peer!,
+                color: colors.secondaryText,
+                iconSize: 20,
+              )
+            else if (group != null)
+              GroupConversationMenuButton(
+                groupId: group!.id,
                 color: colors.secondaryText,
                 iconSize: 20,
               ),

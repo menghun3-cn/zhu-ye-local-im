@@ -117,6 +117,7 @@ final class SecureLink {
     required PairingSecret secret,
     Duration timeout = const Duration(seconds: 15),
     bool keepAlive = false,
+    bool groups = false,
     Random? random,
   }) async {
     try {
@@ -127,6 +128,7 @@ final class SecureLink {
         secret: secret,
         timeout: timeout,
         keepAlive: keepAlive,
+        groups: groups,
         random: random,
       );
     } on HandshakeException {
@@ -143,6 +145,7 @@ final class SecureLink {
     required PairingSecret secret,
     required Duration timeout,
     required bool keepAlive,
+    required bool groups,
     Random? random,
   }) async {
     final channel = _FrameChannel(transport);
@@ -157,6 +160,7 @@ final class SecureLink {
       ephemeralPublicKey: Uint8List.fromList(myPublicKey.bytes),
       nonce: myNonce,
       keepAlive: keepAlive,
+      groups: groups,
     );
 
     final PeerHandshake theirs;

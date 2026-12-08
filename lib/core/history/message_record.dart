@@ -17,6 +17,17 @@ import '../transfer/transfer.dart';
 /// two different pairs cannot build one handle.
 String messageHandle(Fingerprint peer, String id) => '${peer.hex}\u0000$id';
 
+/// What names one message inside a group conversation.
+///
+/// A group message's Transfer id is unique only within the Session that
+/// carried *that member's copy* of it — the sender runs one Transfer per
+/// member — so the peer-and-id pair cannot tell two members' copies apart,
+/// nor tell a resend apart from a second message. What does name it is the
+/// triple the sender minted once: the group, the author's Fingerprint, and
+/// the message id. [peer] on a group record is that author.
+String groupMessageHandle(String group, Fingerprint author, String id) =>
+    'g:$group ${author.hex} $id';
+
 /// One message in one conversation, as it is remembered once it has ended.
 ///
 /// A `TransferView` is a *live* thing: it hands out the offer a user can still
@@ -45,10 +56,27 @@ final class MessageRecord {
     this.localPath,
     this.appOwned = false,
     this.settledAt,
+    this.group,
+    this.mentions = const [],
   });
 
   /// The Device on the other end of this message.
+  ///
+  /// For a message inside a group this is the *author* — the member that
+  /// sent it, or this Device for its own outgoing copy — not the member the
+  /// copy was delivered to. The group id is what says which conversation the
+  /// message belongs to; the peer says who said it.
   final Fingerprint peer;
+
+  /// The group this message belongs to, or null for a direct conversation.
+  final String? group;
+
+  /// The members a group message @-mentions, as Fingerprints.
+  ///
+  /// Empty for a direct message and for a message that mentions nobody.
+  /// Kept on the record because the badge a mentioned member sees is a fact
+  /// about the message, not about the session that carried it.
+  final List<Fingerprint> mentions;
 
   /// The Transfer's id, unique within the Session that carried it.
   final String id;
@@ -89,7 +117,12 @@ final class MessageRecord {
   final bool appOwned;
 
   /// What names this message from now on, here and on disk.
-  String get handle => messageHandle(peer, id);
+  String get handle {
+    final groupId = group;
+    return groupId == null
+        ? messageHandle(peer, id)
+        : groupMessageHandle(groupId, peer, id);
+  }
 
   /// This message as JSON.
   ///
@@ -109,6 +142,8 @@ final class MessageRecord {
     if (text != null) 'text': text,
     if (localPath != null) 'path': localPath,
     if (appOwned) 'appOwned': true,
+    if (group != null) 'group': group,
+    if (mentions.isNotEmpty) 'mentions': [for (final m in mentions) m.hex],
   };
 
   /// Reads a message back, throwing [FormatException] on anything malformed.
@@ -140,7 +175,30 @@ final class MessageRecord {
       text: _optionalString(json, 'text'),
       localPath: _optionalString(json, 'path'),
       appOwned: json['appOwned'] == true,
+      group: _optionalString(json, 'group'),
+      mentions: _mentionsOf(json),
     );
+  }
+
+  /// The `mentions` array, absent or a list of Fingerprint hex strings.
+  static List<Fingerprint> _mentionsOf(Map<String, Object?> json) {
+    final raw = json['mentions'];
+    if (raw == null) return const [];
+    if (raw is! List) {
+      throw const FormatException('"mentions" must be a list');
+    }
+    return [
+      for (final entry in raw) Fingerprint(_asString(entry, 'mentions[]')),
+    ];
+  }
+
+  static String _asString(Object? value, String where) {
+    if (value is! String) {
+      throw FormatException(
+        '$where must be a string, got ${value.runtimeType}',
+      );
+    }
+    return value;
   }
 
   @override

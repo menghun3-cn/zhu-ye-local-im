@@ -34,7 +34,26 @@ enum PayloadKind {
   clipboard('clipboard'),
 
   /// A single emoji face.
-  emoji('emoji');
+  emoji('emoji'),
+
+  /// A chat message inside a group conversation.
+  ///
+  /// The Transfer's `text` carries a `GroupChatEnvelope` — which group, which
+  /// message, and what the message is — rather than the message itself, and
+  /// the items carry the same byte stream a direct send would. A receiver
+  /// that does not speak groups would still be able to place the bytes, but
+  /// it would render the envelope as if it were the message, which is why the
+  /// kind is only ever sent to a peer whose handshake advertised the
+  /// capability.
+  group('group'),
+
+  /// A group management operation: create, rename, membership change,
+  /// dissolve.
+  ///
+  /// Carries the whole resulting group snapshot as its `text`, so it needs
+  /// no items and travels as an inline payload exactly like a text message.
+  /// Same capability gate as [group].
+  groupCtl('groupCtl');
 
   const PayloadKind(this.wireName);
 
@@ -137,6 +156,7 @@ final class PeerHandshake {
     required this.nonce,
     this.protocolVersion = wireProtocolVersion,
     this.keepAlive = false,
+    this.groups = false,
   });
 
   /// The announcing Device's stable identity.
@@ -165,6 +185,15 @@ final class PeerHandshake {
   /// that reason. The flag is only ever read, never required.
   final bool keepAlive;
 
+  /// Whether this Device speaks group conversations.
+  ///
+  /// Same reasoning as [keepAlive]: a `group` or `groupCtl` Offer is only
+  /// ever sent to a peer that advertised this, because a build that predates
+  /// groups would decode the kind fine — the discriminator is a plain string
+  /// — but would render the envelope as message text. The flag is only ever
+  /// read, never required.
+  final bool groups;
+
   /// The announcing Device's stable identity.
   Fingerprint get fingerprint => device.fingerprint;
 
@@ -186,6 +215,7 @@ final class PeerHandshake {
     'eph': toBase64Url(ephemeralPublicKey),
     'nonce': toBase64Url(nonce),
     'ka': keepAlive,
+    'gc': groups,
   };
 
   static PeerHandshake fromJson(Map<String, Object?> json) => PeerHandshake(
@@ -194,6 +224,7 @@ final class PeerHandshake {
     nonce: fromBase64Url(_string(json, 'nonce')),
     protocolVersion: _int(json, 'pv'),
     keepAlive: json['ka'] == true,
+    groups: json['gc'] == true,
   );
 
   @override

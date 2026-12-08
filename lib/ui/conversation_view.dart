@@ -42,17 +42,27 @@ import 'widgets.dart';
 /// it needs are in the same place. Text never does: it is accepted on arrival
 /// (see `LocalTransferController`), so it shows as an ordinary message.
 class ConversationView extends StatefulWidget {
-  /// Shows the conversation with [peer].
+  /// Shows the conversation with [peer], or the group conversation [group]
+  /// names. Exactly one of the two is set.
   const ConversationView({
     super.key,
-    required this.peer,
+    this.peer,
+    this.group,
     this.defaultIncomingDirectory,
     this.header,
     this.autoFocusComposer = false,
   });
 
-  /// The Device this conversation is with.
-  final Fingerprint peer;
+  /// The Device this conversation is with, for a direct one.
+  final Fingerprint? peer;
+
+  /// The group this conversation is, for a group one.
+  ///
+  /// A snapshot rather than an id: the view reads `dissolved` off it to decide
+  /// whether the composer stays, and the list hands down a fresh one on every
+  /// rebuild, so a rename or a dissolve reaches the open conversation without
+  /// anything polling for it.
+  final GroupView? group;
 
   /// Where a file received here lands when the user has not said otherwise.
   final String? defaultIncomingDirectory;
@@ -116,14 +126,36 @@ class _ConversationViewState extends State<ConversationView> {
   /// the text and everything staged leave together when 发送 is pressed.
   final List<StagedAttachment> _staged = [];
 
+  /// The conversation key this view draws: the peer's hex for a direct
+  /// conversation, the `g:`-prefixed id for a group — the same key
+  /// [LocalTransferController] selects, marks read and counts unread by.
+  String get _conversationKey {
+    final group = widget.group;
+    return group == null ? widget.peer!.hex : groupConversationKey(group.id);
+  }
+
+  /// Whether this conversation takes messages right now.
+  ///
+  /// A direct conversation needs its peer known well enough to name; a group
+  /// needs only to be live — its members' Sessions come and go, and the
+  /// outbox is what covers the gaps, so "nobody is online" is not a reason to
+  /// refuse the composer. A dissolved group is the one case that is: its
+  /// history stays and its composer goes.
+  bool _canSend(LocalTransferController controller) {
+    final group = widget.group;
+    if (group != null) return !group.dissolved;
+    return _peerOf(controller) != null;
+  }
+
   @override
   void didUpdateWidget(ConversationView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // The shell keys this view by peer, so in practice a new peer means a new
-    // State. Clearing anyway costs nothing and makes "a draft never crosses
-    // into somebody else's conversation" a property of this widget rather than
-    // of how its callers happen to key it.
-    if (oldWidget.peer != widget.peer) {
+    // The shell keys this view by conversation, so in practice a new
+    // conversation means a new State. Clearing anyway costs nothing and makes
+    // "a draft never crosses into somebody else's conversation" a property of
+    // this widget rather than of how its callers happen to key it.
+    if (oldWidget.peer != widget.peer ||
+        oldWidget.group?.id != widget.group?.id) {
       _staged.clear();
       // A selection cannot survive into a conversation that replaced the one it
       // was made in either, and a stale one would let a copy on the new
@@ -162,7 +194,9 @@ class _ConversationViewState extends State<ConversationView> {
     for (final view in controller.transfers)
       // Clipboard entries travel as Transfers too, but they are mirrored
       // rather than written and read, so they would be noise here.
-      if (view.peer == widget.peer && view.kind != PayloadKind.clipboard) view,
+      if (conversationKeyOf(view) == _conversationKey &&
+          view.kind != PayloadKind.clipboard)
+        view,
   ];
 
   /// Sends the box: the text that was typed, then everything staged.
@@ -176,40 +210,69 @@ class _ConversationViewState extends State<ConversationView> {
     final text = _message.text.trim();
     final staged = List.of(_staged);
     if (text.isEmpty && staged.isEmpty) return;
+    final group = widget.group;
     unawaited(
       guarded(context, () async {
-        if (text.isNotEmpty) {
-          await _sendOrQueue(
-            () => controller.sendText(text, to: widget.peer),
-            () => controller.queueUnsentMessage(
-              peer: widget.peer,
-              kind: PayloadKind.text,
-              text: text,
-            ),
-          );
-        }
-        for (final attachment in staged) {
-          if (attachment.isFolder) {
-            await controller.sendFolder(
-              Directory(attachment.path),
-              to: widget.peer,
+        if (group != null) {
+          // A group message is one message however many members it reaches:
+          // the controller mints the id once and fans out, queueing copies
+          // for members that are not reachable — so there is no "peer has no
+          // Session" case to fall back to here.
+          if (text.isNotEmpty) {
+            await controller.sendGroupText(
+              group.id,
+              text,
+              mentions: controller.mentionsInGroupText(group.id, text),
             );
-            continue;
           }
-          final file = File(attachment.path);
-          await _sendOrQueue(
-            () => attachment.isImage
-                ? attachment.appOwned
-                      ? controller.sendAppOwnedImage(file, to: widget.peer)
-                      : controller.sendImage(file, to: widget.peer)
-                : controller.sendFile(file, to: widget.peer),
-            () => controller.queueUnsentMessage(
-              peer: widget.peer,
-              kind: attachment.isImage ? PayloadKind.image : PayloadKind.file,
-              file: file,
-              appOwned: attachment.appOwned,
-            ),
-          );
+          for (final attachment in staged) {
+            // A folder has no group form: the fan-out is per file, and a
+            // directory staged before the group was known is skipped rather
+            // than sent as one giant unnamed file.
+            if (attachment.isFolder) continue;
+            final file = File(attachment.path);
+            if (attachment.isImage) {
+              await controller.sendGroupImage(
+                group.id,
+                file,
+                appOwned: attachment.appOwned,
+              );
+            } else {
+              await controller.sendGroupFile(group.id, file);
+            }
+          }
+        } else {
+          final peer = widget.peer!;
+          if (text.isNotEmpty) {
+            await _sendOrQueue(
+              () => controller.sendText(text, to: peer),
+              () => controller.queueUnsentMessage(
+                peer: peer,
+                kind: PayloadKind.text,
+                text: text,
+              ),
+            );
+          }
+          for (final attachment in staged) {
+            if (attachment.isFolder) {
+              await controller.sendFolder(Directory(attachment.path), to: peer);
+              continue;
+            }
+            final file = File(attachment.path);
+            await _sendOrQueue(
+              () => attachment.isImage
+                  ? attachment.appOwned
+                        ? controller.sendAppOwnedImage(file, to: peer)
+                        : controller.sendImage(file, to: peer)
+                  : controller.sendFile(file, to: peer),
+              () => controller.queueUnsentMessage(
+                peer: peer,
+                kind: attachment.isImage ? PayloadKind.image : PayloadKind.file,
+                file: file,
+                appOwned: attachment.appOwned,
+              ),
+            );
+          }
         }
         _message.clear();
         if (!mounted) return;
@@ -395,9 +458,9 @@ class _ConversationViewState extends State<ConversationView> {
   /// so the picture is written to a temporary file the engine can stream from,
   /// which is the only shape a Transfer understands.
   Future<bool> _pasteIntoComposer(LocalTransferController controller) async {
-    // Without a peer there is nowhere to send to, so this is an ordinary text
-    // paste after all.
-    if (_peerOf(controller) == null) return false;
+    // Without somewhere to send there is nowhere to send to, so this is an
+    // ordinary text paste after all.
+    if (!_canSend(controller)) return false;
 
     final clipboard = PasteResolution.paste;
 
@@ -436,8 +499,10 @@ class _ConversationViewState extends State<ConversationView> {
     for (final path in paths) {
       // A directory has a path but no bytes of its own; it stages as a folder
       // rather than falling through to the file check, which would classify
-      // it out the way it always used to.
+      // it out the way it always used to. A group carries no folders, so one
+      // picked or dropped into a group conversation is classified out here.
       if (Directory(path).existsSync()) {
+        if (widget.group != null) continue;
         staged.add(
           StagedAttachment(
             path: path,
@@ -529,7 +594,7 @@ class _ConversationViewState extends State<ConversationView> {
     final self = controller.self;
     // A drop is only meaningful when there is somewhere to send to; without a
     // peer the overlay would promise something the app cannot do.
-    final canSend = peer != null;
+    final canSend = _canSend(controller);
 
     // The cap on a bubble is a share of the **chat area** — the column the
     // conversation is drawn in — so it is measured once, here, where that
@@ -587,9 +652,15 @@ class _ConversationViewState extends State<ConversationView> {
                       // `PeerView.avatarLabel`. With no peer in the list at all
                       // there is only the Fingerprint, which is stable and its
                       // own, so the avatar is still the same one every time.
-                      peerName: peer?.displayName ?? widget.peer.short(),
+                      // A group conversation has no single peer: the bubble
+                      // resolves each message's author itself.
+                      peerName:
+                          peer?.displayName ??
+                          widget.peer?.short() ??
+                          widget.group?.name ??
+                          '',
                       peerLabel: peer?.avatarLabel,
-                      peerSeed: widget.peer.hex,
+                      peerSeed: widget.peer?.hex ?? widget.group?.id ?? '',
                       selfName: self.displayName,
                       selfSeed: self.fingerprint.hex,
                       selecting: _selecting,
@@ -660,24 +731,33 @@ class _ConversationViewState extends State<ConversationView> {
                       ),
                       if (!_selecting) ...[
                         const Divider(height: 1),
-                        ConversationComposer(
-                          message: _message,
-                          attachments: _staged,
-                          onRemoveAttachment: _removeStaged,
-                          onSend: () => _sendMessage(controller),
-                          onPaste: () => _pasteIntoComposer(controller),
-                          onAttach: canSend
-                              ? () => unawaited(_pickFiles())
-                              : null,
-                          onAttachFolder: canSend
-                              ? () => unawaited(_pickFolder())
-                              : null,
-                          onEmoji: canSend
-                              ? (face) => _insertEmoji(controller, face)
-                              : null,
-                          recentEmojis: controller.recentEmojis,
-                          autoFocus: widget.autoFocusComposer,
-                        ),
+                        // A dissolved group's composer is gone, not greyed:
+                        // the history stays readable and the one line that
+                        // says why nothing more can be sent takes its place.
+                        if (widget.group?.dissolved ?? false)
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: HintText(l10n.groupReadOnly),
+                          )
+                        else
+                          ConversationComposer(
+                            message: _message,
+                            attachments: _staged,
+                            onRemoveAttachment: _removeStaged,
+                            onSend: () => _sendMessage(controller),
+                            onPaste: () => _pasteIntoComposer(controller),
+                            onAttach: canSend
+                                ? () => unawaited(_pickFiles())
+                                : null,
+                            onAttachFolder: canSend
+                                ? () => unawaited(_pickFolder())
+                                : null,
+                            onEmoji: canSend
+                                ? (face) => _insertEmoji(controller, face)
+                                : null,
+                            recentEmojis: controller.recentEmojis,
+                            autoFocus: widget.autoFocusComposer,
+                          ),
                       ],
                     ],
                   ),
@@ -1698,7 +1778,36 @@ class MessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = WeChatColors.of(context);
+    // A management operation or a queue notice is not a message anybody
+    // wrote: it is drawn as the centred line a group conversation gives its
+    // own events, with no avatar and no bubble.
+    final systemText = describeGroupSystemMessage(view, controller, l10n);
+    if (systemText != null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: WeChat.messageGap),
+        child: Center(
+          child: Text(
+            systemText,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: WeChat.fontSizeMeta,
+              color: colors.secondaryText,
+            ),
+          ),
+        ),
+      );
+    }
     final outgoing = view.direction == TransferDirection.outgoing;
+    final isGroup = view.group != null;
+    // Inside a group the author is the message's own peer — a different
+    // member on every incoming bubble — so the avatar and the name line are
+    // resolved per message rather than per conversation.
+    final incomingGroup = isGroup && !outgoing;
+    final shownPeerName = incomingGroup
+        ? describeGroupMember(view.peer, controller)
+        : peerName;
+    final shownPeerSeed = incomingGroup ? view.peer.hex : peerSeed;
+    final shownPeerLabel = incomingGroup ? null : peerLabel;
     // What this bubble is painted with: the user's skin for this side when
     // the message is one a skin may dress (text and emoji — a file or an
     // image still on the wire keeps the theme, because its bubble is a
@@ -1724,7 +1833,11 @@ class MessageBubble extends StatelessWidget {
           // row and trails an outgoing one.
           if (selecting && view.canForward && !outgoing) _forwardCheck(),
           if (!outgoing) ...[
-            Avatar(name: peerName, seed: peerSeed, label: peerLabel),
+            Avatar(
+              name: shownPeerName,
+              seed: shownPeerSeed,
+              label: shownPeerLabel,
+            ),
             const SizedBox(width: WeChat.bubbleAvatarGap),
           ],
           Flexible(
@@ -1733,6 +1846,33 @@ class MessageBubble extends StatelessWidget {
                   ? CrossAxisAlignment.end
                   : CrossAxisAlignment.start,
               children: [
+                // Who said it, in a group: the sender's name over the bubble,
+                // the way every group chat answers "which of us". Incoming
+                // only — an outgoing bubble's author is already the side it
+                // sits on.
+                if (incomingGroup)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 2),
+                    child: Text(
+                      shownPeerName,
+                      style: TextStyle(
+                        fontSize: WeChat.fontSizeMeta,
+                        color: colors.secondaryText,
+                      ),
+                    ),
+                  ),
+                if (view.mentionsMe)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 2),
+                    child: Text(
+                      '@${l10n.mentionedYou}',
+                      style: TextStyle(
+                        fontSize: WeChat.fontSizeMeta,
+                        color: colors.danger,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                 _bubble(context, paint),
                 // A conversation is not a transfer: for a message that *is* its
                 // own content the "kind · state" line would read
@@ -1749,7 +1889,12 @@ class MessageBubble extends StatelessWidget {
                     child: Text(
                       [
                         labelForKind(view.kind, l10n),
-                        labelForState(view.state, l10n),
+                        // A queued group message is not a failed one: the
+                        // member it is owed to was simply not reachable, and
+                        // the queue is what will deliver it.
+                        view.groupQueued
+                            ? l10n.messageGroupQueued
+                            : labelForState(view.state, l10n),
                       ].join(' · '),
                       style: TextStyle(
                         fontSize: WeChat.fontSizeMeta,
@@ -1864,6 +2009,28 @@ class MessageBubble extends StatelessWidget {
   /// as belonging to the words rather than to the sender. Anything else
   /// draws the bubble alone, exactly as it always did.
   Widget _withUnsentMarker(BuildContext context, Widget bubble) {
+    if (view.groupQueued) {
+      final l10n = AppLocalizations.of(context);
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Tooltip(
+            message: l10n.messageGroupQueuedHint,
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Icon(
+                Icons.schedule,
+                size: 16,
+                color: WeChatColors.of(context).secondaryText,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(child: bubble),
+        ],
+      );
+    }
     if (!view.unsent) return bubble;
     return Row(
       mainAxisSize: MainAxisSize.min,

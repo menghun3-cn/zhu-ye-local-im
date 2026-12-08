@@ -4,6 +4,8 @@ import 'dart:io';
 import 'conversation_reading.dart';
 import 'message_record.dart';
 import 'unsent_message.dart';
+import '../group/group_message.dart';
+import '../group/group_record.dart';
 
 /// How many messages this Device keeps, across every conversation.
 ///
@@ -206,11 +208,13 @@ final class FileMessageStore implements MessageStore {
 /// message just arrived, and a reading state with no messages says nothing at
 /// all. They travel in one envelope and one `save`.
 final class StoredConversation {
-  /// Pairs [messages] with [reading] and [unsent].
+  /// Pairs [messages] with [reading], [unsent], [groups] and [groupOutbox].
   const StoredConversation({
     required this.messages,
     required this.reading,
     this.unsent = const [],
+    this.groups = const [],
+    this.groupOutbox = const [],
   });
 
   /// Every remembered message, oldest first.
@@ -223,6 +227,15 @@ final class StoredConversation {
   /// first. They are owed rather than remembered: each is still waiting for a
   /// resend the user may never ask for.
   final List<UnsentMessage> unsent;
+
+  /// Every group this Device knows about, dissolved ones included: a
+  /// dissolved group's conversation stays as read-only history, so its
+  /// record has to survive the operation that ended it.
+  final List<GroupRecord> groups;
+
+  /// Group messages still owed to members that were unreachable when they
+  /// were sent, oldest first. Flushed when the member's Session comes up.
+  final List<GroupPendingMessage> groupOutbox;
 
   /// Nothing remembered at all — a Device that has never exchanged anything.
   static final StoredConversation empty = StoredConversation(
@@ -263,10 +276,27 @@ Future<StoredConversation> loadConversation(MessageStore store) async {
       for (final entry in _list(rawUnsent, 'unsent'))
         UnsentMessage.fromJson(_object(entry, 'unsent')),
   ];
+  final rawGroups = json['groups'];
+  final groups = <GroupRecord>[
+    if (rawGroups != null)
+      for (final entry in _list(rawGroups, 'groups'))
+        GroupRecord.fromJson(_object(entry, 'groups')),
+  ];
+  final rawOutbox = json['groupOutbox'];
+  final groupOutbox = <GroupPendingMessage>[
+    if (rawOutbox != null)
+      for (final entry in _list(rawOutbox, 'groupOutbox'))
+        // A corrupt entry is dropped rather than failing the whole history:
+        // the outbox is a queue, and losing one owed message is a smaller
+        // wrong than losing every message ever sent.
+        ?GroupPendingMessage.tryDecode(entry),
+  ];
   return StoredConversation(
     messages: messages,
     reading: reading,
     unsent: unsent,
+    groups: groups,
+    groupOutbox: groupOutbox,
   );
 }
 
@@ -292,6 +322,10 @@ Future<void> saveConversation(
     'messages': [for (final message in conversation.messages) message.toJson()],
     'reading': conversation.reading.toJson(),
     'unsent': [for (final message in conversation.unsent) message.toJson()],
+    'groups': [for (final group in conversation.groups) group.toJson()],
+    'groupOutbox': [
+      for (final entry in conversation.groupOutbox) entry.toJson(),
+    ],
   });
 }
 

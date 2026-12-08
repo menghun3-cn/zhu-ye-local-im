@@ -2944,4 +2944,337 @@ void main() {
       );
     });
   });
+
+  group('group chat', () {
+    /// Three Devices that have all paired into one Owner Group, with a
+    /// Session between Alice and each of the others — the fan-out's two
+    /// preconditions.
+    ///
+    /// Waits on the Sessions *by peer* rather than on "a Session exists":
+    /// with three Devices on one hub every pair connects on its own, and
+    /// "some Session is up" is not the fact the group needs.
+    Future<(TestDevice, TestDevice, TestDevice)> trio() async {
+      bool hasSession(TestDevice from, TestDevice to) => from
+          .controller
+          .sessions
+          .any((session) => session.peer == to.fingerprint);
+      final hub = MemoryBeaconHub();
+      final alice = await startDevice(hub.a, 'Alice');
+      final bob = await startDevice(hub.b, 'Bob');
+      final carol = await startDevice(hub.join(), 'Carol');
+      // Pairing is automatic on one hub; what is *not* guaranteed is that
+      // every pair opens a Session — the fan-out needs Alice's Sessions to
+      // each member specifically, so they are dialled once Discovery has
+      // placed the peers.
+      await until(
+        () =>
+            alice.controller.isPaired &&
+            bob.controller.isPaired &&
+            carol.controller.isPaired,
+        description: 'all three Devices to pair',
+        timeout: const Duration(seconds: 25),
+      );
+      await until(
+        () =>
+            alice.controller.peers.any(
+              (peer) => peer.fingerprint == bob.fingerprint && peer.isDiallable,
+            ) &&
+            alice.controller.peers.any(
+              (peer) =>
+                  peer.fingerprint == carol.fingerprint && peer.isDiallable,
+            ),
+        description: 'Alice to have both members diallable',
+        timeout: const Duration(seconds: 25),
+      );
+      // A dial that loses the crossed-dial race leaves no Session behind, so
+      // the nudge repeats while the wait runs rather than firing once.
+      final deadline = DateTime.now().add(const Duration(seconds: 30));
+      var lastNudge = DateTime.fromMillisecondsSinceEpoch(0);
+      while (!(hasSession(alice, bob) &&
+          hasSession(bob, alice) &&
+          hasSession(alice, carol) &&
+          hasSession(carol, alice))) {
+        if (DateTime.now().isAfter(deadline)) {
+          fail('Alice to hold a Session with each member');
+        }
+        if (DateTime.now().difference(lastNudge) >
+            const Duration(seconds: 2)) {
+          lastNudge = DateTime.now();
+          for (final member in [bob, carol]) {
+            try {
+              await alice.controller.connect(member.fingerprint);
+            } on AppStateException {
+              // Already open.
+            } on HandshakeException {
+              // The member's own dial won the race.
+            }
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      return (alice, bob, carol);
+    }
+
+    GroupView? groupOn(TestDevice device, String id) {
+      for (final group in device.controller.groups) {
+        if (group.id == id) return group;
+      }
+      return null;
+    }
+
+    test('a created group converges on every member', () async {
+      final (alice, bob, carol) = await trio();
+
+      final record = await alice.controller.createGroup(
+        name: 'Team',
+        members: {bob.fingerprint, carol.fingerprint},
+      );
+
+      await until(
+        () =>
+            groupOn(bob, record.id) != null &&
+            groupOn(carol, record.id) != null,
+        description: 'the create operation to reach both members',
+        timeout: const Duration(seconds: 25),
+      );
+      for (final device in [alice, bob, carol]) {
+        final group = groupOn(device, record.id);
+        expect(group, isNotNull, reason: device.controller.self.alias);
+        expect(group!.name, 'Team');
+        expect(group.memberCount, 3);
+        expect(group.dissolved, isFalse);
+      }
+      expect(groupOn(alice, record.id)!.isCreator, isTrue);
+      expect(groupOn(bob, record.id)!.isCreator, isFalse);
+      expect(groupOn(carol, record.id)!.isCreator, isFalse);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a group message fans out and marks its mentions', () async {
+      final (alice, bob, carol) = await trio();
+      final record = await alice.controller.createGroup(
+        name: 'Team',
+        members: {bob.fingerprint, carol.fingerprint},
+      );
+      await until(
+        () => groupOn(bob, record.id) != null,
+        description: 'Bob to learn the group',
+        timeout: const Duration(seconds: 25),
+      );
+
+      final mentions = alice.controller.mentionsInGroupText(
+        record.id,
+        '@Bob ping',
+      );
+      expect(mentions, {bob.fingerprint});
+      await alice.controller.sendGroupText(
+        record.id,
+        '@Bob ping',
+        mentions: mentions,
+      );
+
+      await until(
+        () =>
+            bob.controller.transfers.any(
+              (view) =>
+                  view.group == record.id &&
+                  view.text == '@Bob ping' &&
+                  view.peer == alice.fingerprint,
+            ) &&
+            carol.controller.transfers.any(
+              (view) => view.group == record.id && view.text == '@Bob ping',
+            ),
+        description: 'both members to receive the message',
+        timeout: const Duration(seconds: 25),
+      );
+
+      final bobView = bob.controller.transfers.singleWhere(
+        (view) => view.group == record.id && view.text == '@Bob ping',
+      );
+      expect(bobView.mentionsMe, isTrue);
+      expect(bobView.mentions, contains(bob.fingerprint));
+      expect(bobView.kind, PayloadKind.text);
+
+      final carolView = carol.controller.transfers.singleWhere(
+        (view) => view.group == record.id && view.text == '@Bob ping',
+      );
+      expect(carolView.mentionsMe, isFalse);
+
+      // The sender's own copy is the same message, drawn once: every member
+      // copy collapses onto the one handle the sender minted.
+      final aliceViews = alice.controller.transfers
+          .where((view) => view.group == record.id && view.text == '@Bob ping')
+          .toList();
+      expect(aliceViews, hasLength(1));
+      expect(aliceViews.single.direction, TransferDirection.outgoing);
+      expect(aliceViews.single.peer, alice.fingerprint);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('only the creator manages the group', () async {
+      final (alice, bob, carol) = await trio();
+      final record = await alice.controller.createGroup(
+        name: 'Team',
+        members: {bob.fingerprint, carol.fingerprint},
+      );
+      await until(
+        () =>
+            groupOn(bob, record.id) != null &&
+            groupOn(carol, record.id) != null,
+        description: 'the group to reach every member',
+        timeout: const Duration(seconds: 25),
+      );
+
+      // A member cannot rename, add, remove or dissolve.
+      await expectLater(
+        bob.controller.renameGroup(record.id, 'Mine now'),
+        throwsA(isA<AppStateException>()),
+      );
+      await expectLater(
+        bob.controller.dissolveGroup(record.id),
+        throwsA(isA<AppStateException>()),
+      );
+
+      await alice.controller.renameGroup(record.id, 'Crew');
+      await until(
+        () =>
+            groupOn(bob, record.id)?.name == 'Crew' &&
+            groupOn(carol, record.id)?.name == 'Crew',
+        description: 'the rename to reach every member',
+        timeout: const Duration(seconds: 25),
+      );
+
+      await alice.controller.removeGroupMember(record.id, carol.fingerprint);
+      await until(
+        () => groupOn(carol, record.id) == null,
+        description: 'Carol to leave the group list',
+        timeout: const Duration(seconds: 25),
+      );
+      await expectLater(
+        carol.controller.sendGroupText(record.id, 'still here?'),
+        throwsA(isA<AppStateException>()),
+      );
+
+      await alice.controller.dissolveGroup(record.id);
+      await until(
+        () =>
+            groupOn(alice, record.id)?.dissolved == true &&
+            groupOn(bob, record.id)?.dissolved == true,
+        description: 'the dissolve to reach the remaining members',
+        timeout: const Duration(seconds: 25),
+      );
+      await expectLater(
+        bob.controller.sendGroupText(record.id, 'anyone?'),
+        throwsA(isA<AppStateException>()),
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a message owed to an offline member is queued and delivered on reconnect', () async {
+      final hub = MemoryBeaconHub();
+      final aliceId = await OwnerIdentity.generate();
+      final bobId = await OwnerIdentity.generate();
+      final carolId = await OwnerIdentity.generate();
+      final secret = randomBytes(PairingSecret.keyBytes);
+      // All three share one Owner Group secret, so Carol — started only
+      // after the message is sent — is already a member when it appears.
+      LocalProfile profileFor(
+        OwnerIdentity identity,
+        String alias,
+        List<Fingerprint> others,
+      ) => presetProfile(
+        identity: identity,
+        alias: alias,
+        group: OwnerGroup(self: identity.fingerprint, members: others),
+        secret: secret,
+      );
+
+      final alice = await startDevice(
+        hub.a,
+        'Alice',
+        store: await storeFor(
+          profileFor(aliceId, 'Alice', [
+            bobId.fingerprint,
+            carolId.fingerprint,
+          ]),
+        ),
+      );
+      final bob = await startDevice(
+        hub.b,
+        'Bob',
+        store: await storeFor(
+          profileFor(bobId, 'Bob', [aliceId.fingerprint, carolId.fingerprint]),
+        ),
+      );
+      await until(
+        () =>
+            alice.controller.sessions.any(
+              (session) => session.peer == bob.fingerprint,
+            ) &&
+            bob.controller.sessions.any(
+              (session) => session.peer == alice.fingerprint,
+            ),
+        description: 'the preset-paired Devices to connect',
+        timeout: const Duration(seconds: 25),
+      );
+
+      final record = await alice.controller.createGroup(
+        name: 'Late',
+        members: {bob.fingerprint, carolId.fingerprint},
+      );
+      await alice.controller.sendGroupText(record.id, 'see you later');
+      await until(
+        () => bob.controller.transfers.any(
+          (view) => view.group == record.id && view.text == 'see you later',
+        ),
+        description: 'Bob to receive the message while Carol is absent',
+        timeout: const Duration(seconds: 25),
+      );
+
+      // Carol joins the link only now: the group operation and the queued
+      // message are both owed to her, and both have to arrive. The Session
+      // is nudged rather than waited for — Discovery's own sweep has its
+      // own pace, and the flush this test is about fires on the Session,
+      // not on the sweep.
+      final carol = await startDevice(
+        hub.join(),
+        'Carol',
+        store: await storeFor(
+          profileFor(carolId, 'Carol', [
+            aliceId.fingerprint,
+            bobId.fingerprint,
+          ]),
+        ),
+      );
+      final sessionDeadline = DateTime.now().add(const Duration(seconds: 25));
+      while (!(alice.controller.sessions.any(
+            (session) => session.peer == carol.fingerprint,
+          ) &&
+          carol.controller.sessions.any(
+            (session) => session.peer == alice.fingerprint,
+          ))) {
+        if (DateTime.now().isAfter(sessionDeadline)) {
+          fail('Carol to hold a Session with Alice');
+        }
+        for (final (from, to) in [
+          (alice.controller, carolId.fingerprint),
+          (carol.controller, aliceId.fingerprint),
+        ]) {
+          try {
+            await from.connect(to);
+          } on Object {
+            // Already open, not diallable yet, or the other dial won.
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      final deliverDeadline = DateTime.now().add(const Duration(seconds: 30));
+      while (!(groupOn(carol, record.id) != null &&
+          carol.controller.transfers.any(
+            (view) => view.group == record.id && view.text == 'see you later',
+          ))) {
+        if (DateTime.now().isAfter(deliverDeadline)) {
+          fail('the queued group state and message to reach Carol');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  });
 }

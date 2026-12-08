@@ -373,6 +373,7 @@ final class LinkManager {
         secret: secret,
         timeout: handshakeTimeout,
         keepAlive: keepAliveInterval > Duration.zero,
+        groups: true,
       );
     } on HandshakeException {
       await transport.close();

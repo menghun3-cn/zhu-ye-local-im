@@ -118,10 +118,30 @@ final class TransferEngine {
   Future<OutgoingTransfer> sendImages(List<OutgoingItem> items) =>
       _sendStreams(PayloadKind.image, items);
 
+  /// Offers a group message or a group management operation to the peer.
+  ///
+  /// The caller has already decided this peer belongs in the group and
+  /// speaks the capability; the engine only has to put [kind] — `group` or
+  /// `groupCtl` — on the wire with [text] as its body. An empty [items] is
+  /// an inline payload exactly like a text send; a non-empty one is a byte
+  /// stream exactly like a file send, with [text] riding along as the
+  /// envelope a group message needs.
+  Future<OutgoingTransfer> sendEnvelope({
+    required PayloadKind kind,
+    required String? text,
+    List<OutgoingItem> items = const [],
+  }) {
+    if (items.isEmpty) {
+      return _sendInline(kind, text ?? '');
+    }
+    return _sendStreams(kind, items, text: text);
+  }
+
   Future<OutgoingTransfer> _sendStreams(
     PayloadKind kind,
-    List<OutgoingItem> items,
-  ) async {
+    List<OutgoingItem> items, {
+    String? text,
+  }) async {
     if (items.isEmpty) {
       throw ArgumentError.value(
         items,
@@ -152,6 +172,7 @@ final class TransferEngine {
       items: descriptors,
       sources: sources,
       digests: digests,
+      text: text,
     );
   }
 

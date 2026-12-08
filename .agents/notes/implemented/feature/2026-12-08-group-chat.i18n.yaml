@@ -1,0 +1,8 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record with the project's
+# translation-pairing verifier:
+#   git hash-object 2026-12-08-group-chat.md
+#   git hash-object 2026-12-08-group-chat.zh.md
+2026-12-08-group-chat.md: 7f13305eda20b7b47e30a0f744b79427d5076802
+2026-12-08-group-chat.zh.md: 53a6f6ffad0c4bf4a88356c4e926d098e95cb802

@@ -7,6 +7,7 @@ import '../app/app.dart';
 import '../core/core.dart';
 import '../core/link_transfer/link_transfer.dart';
 import 'feedback.dart';
+import 'labels.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'pickers.dart';
 import 'seams.dart';
@@ -77,6 +78,45 @@ Future<void> showSendFileDialog(
 }) => showDialog<void>(
   context: context,
   builder: (_) => _SendFileDialog(controller: controller, to: to, name: name),
+);
+
+/// Starts a group chat: a name and the Devices that will be in it.
+///
+/// The candidates are every Device in the Owner Group except this one — the
+/// same roster [LocalTransferController.createGroup] draws from, offered here
+/// so that the choice is visible before the group exists rather than refused
+/// after it does.
+Future<void> showCreateGroupDialog(
+  BuildContext context,
+  LocalTransferController controller,
+) => showDialog<void>(
+  context: context,
+  builder: (_) => _CreateGroupDialog(controller: controller),
+);
+
+/// Asks for a new name for [group]. Creator only — the menu only offers it
+/// then, and the controller refuses it otherwise.
+Future<void> showGroupRenameDialog(
+  BuildContext context,
+  LocalTransferController controller, {
+  required GroupView group,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => _GroupRenameDialog(controller: controller, group: group),
+);
+
+/// The group's roster, with the creator's add and remove actions on it.
+///
+/// A member sees who is in the group and nothing more; the creator additionally
+/// gets the remove mark on every member but itself and the roster of Devices
+/// that could still be added.
+Future<void> showGroupMembersDialog(
+  BuildContext context,
+  LocalTransferController controller, {
+  required GroupView group,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => _GroupMembersDialog(controller: controller, group: group),
 );
 
 /// Asks where a Transfer should land.
@@ -785,6 +825,419 @@ class _DirectoryDialogState extends State<_DirectoryDialog> {
         FilledButton(
           onPressed: _accept,
           child: Text(widget.confirmLabel ?? l10n.acceptIntoFolder),
+        ),
+      ],
+    );
+  }
+}
+
+// -------------------------------------------------------------------- groups
+
+/// Every Device in the Owner Group except this one, as a [PeerView] list.
+///
+/// The roster a group is picked from and a member is added from — the same
+/// membership rule the controller applies, surfaced so a dialog can show it.
+List<PeerView> _groupCandidates(
+  LocalTransferController controller,
+  GroupView? exclude,
+) {
+  final self = controller.self.fingerprint;
+  return [
+    for (final peer in controller.peers)
+      if (peer.isInGroup &&
+          peer.fingerprint != self &&
+          !(exclude?.members.contains(peer.fingerprint) ?? false))
+        peer,
+  ];
+}
+
+class _CreateGroupDialog extends StatefulWidget {
+  const _CreateGroupDialog({required this.controller});
+
+  final LocalTransferController controller;
+
+  @override
+  State<_CreateGroupDialog> createState() => _CreateGroupDialogState();
+}
+
+class _CreateGroupDialogState extends State<_CreateGroupDialog> {
+  final TextEditingController _name = TextEditingController();
+  final Set<Fingerprint> _members = {};
+  Object? _failure;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _create() async {
+    final l10n = AppLocalizations.of(context);
+    if (_name.text.trim().isEmpty) {
+      setState(() => _failure = l10n.groupNameRequired);
+      return;
+    }
+    if (_members.isEmpty) {
+      setState(() => _failure = l10n.groupNoMembers);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      await widget.controller.createGroup(name: _name.text, members: _members);
+      if (mounted) Navigator.of(context).pop();
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _failure = error;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final candidates = _groupCandidates(widget.controller, null);
+    return AlertDialog(
+      title: Text(l10n.createGroupTitle),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: l10n.fieldGroupName,
+                helperText: l10n.groupNameHint,
+              ),
+              onSubmitted: (_) {
+                if (!_busy) unawaited(_create());
+              },
+            ),
+            const SizedBox(height: 12),
+            Text(
+              l10n.groupMembersField,
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              l10n.groupMembersHint,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            if (candidates.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(l10n.groupNoCandidates),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final peer in candidates)
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(peer.displayName),
+                        subtitle: peer.isConnected ? null : null,
+                        value: _members.contains(peer.fingerprint),
+                        onChanged: _busy
+                            ? null
+                            : (checked) => setState(() {
+                                if (checked ?? false) {
+                                  _members.add(peer.fingerprint);
+                                } else {
+                                  _members.remove(peer.fingerprint);
+                                }
+                              }),
+                      ),
+                  ],
+                ),
+              ),
+            _ErrorLine(_failure),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: _busy || candidates.isEmpty
+              ? null
+              : () => unawaited(_create()),
+          child: Text(l10n.groupCreate),
+        ),
+      ],
+    );
+  }
+}
+
+class _GroupRenameDialog extends StatefulWidget {
+  const _GroupRenameDialog({required this.controller, required this.group});
+
+  final LocalTransferController controller;
+  final GroupView group;
+
+  @override
+  State<_GroupRenameDialog> createState() => _GroupRenameDialogState();
+}
+
+class _GroupRenameDialogState extends State<_GroupRenameDialog> {
+  late final TextEditingController _name = TextEditingController(
+    text: widget.group.name,
+  );
+  Object? _failure;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final l10n = AppLocalizations.of(context);
+    if (_name.text.trim().isEmpty) {
+      setState(() => _failure = l10n.groupNameRequired);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      await widget.controller.renameGroup(widget.group.id, _name.text);
+      if (mounted) Navigator.of(context).pop();
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _failure = error;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text(l10n.groupRename),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _name,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: l10n.fieldGroupName,
+              helperText: l10n.groupNameHint,
+            ),
+            onSubmitted: (_) {
+              if (!_busy) unawaited(_save());
+            },
+          ),
+          _ErrorLine(_failure),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : () => unawaited(_save()),
+          child: Text(l10n.save),
+        ),
+      ],
+    );
+  }
+}
+
+class _GroupMembersDialog extends StatefulWidget {
+  const _GroupMembersDialog({required this.controller, required this.group});
+
+  final LocalTransferController controller;
+  final GroupView group;
+
+  @override
+  State<_GroupMembersDialog> createState() => _GroupMembersDialogState();
+}
+
+class _GroupMembersDialogState extends State<_GroupMembersDialog> {
+  bool _busy = false;
+  Object? _failure;
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      await action();
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _failure = error;
+        });
+        return;
+      }
+    }
+    // A successful change is also a rebuild: the roster on screen is the
+    // controller's current record of the group, not the snapshot the dialog
+    // was opened with.
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _remove(Fingerprint member, String name) async {
+    final l10n = AppLocalizations.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.groupRemoveMember),
+        content: Text(l10n.groupMemberRemoveConfirm(name)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.groupRemoveMember),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _run(
+      () => widget.controller.removeGroupMember(widget.group.id, member),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final controller = widget.controller;
+    // The snapshot the dialog was opened with goes stale the moment a
+    // management operation lands — a member added or removed changes the
+    // record, and this Device's current view of it is the controller's.
+    var group = widget.group;
+    for (final candidate in controller.groups) {
+      if (candidate.id == group.id) {
+        group = candidate;
+        break;
+      }
+    }
+    final manageable = group.isCreator && !group.dissolved;
+    final self = controller.self.fingerprint;
+    final members = group.members.toList()
+      ..sort((a, b) {
+        if (a == self) return -1;
+        if (b == self) return 1;
+        return describeGroupMember(a, controller).toLowerCase().compareTo(
+          describeGroupMember(b, controller).toLowerCase(),
+        );
+      });
+    final candidates = _groupCandidates(controller, group);
+    return AlertDialog(
+      title: Text(l10n.groupMembersTitle),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final member in members)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        member == self
+                            ? '${describeGroupMember(member, controller)} · '
+                                  '${l10n.groupMemberSelf}'
+                            : describeGroupMember(member, controller),
+                      ),
+                      trailing: manageable && member != self
+                          ? IconButton(
+                              tooltip: l10n.groupRemoveMember,
+                              icon: const Icon(Icons.person_remove_outlined),
+                              onPressed: _busy
+                                  ? null
+                                  : () => unawaited(
+                                      _remove(
+                                        member,
+                                        describeGroupMember(member, controller),
+                                      ),
+                                    ),
+                            )
+                          : null,
+                    ),
+                ],
+              ),
+            ),
+            if (manageable && candidates.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                l10n.groupAddMembers,
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 200),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final peer in candidates)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(peer.displayName),
+                        trailing: IconButton(
+                          tooltip: l10n.groupAddMembers,
+                          icon: const Icon(Icons.person_add_alt_outlined),
+                          onPressed: _busy
+                              ? null
+                              : () => unawaited(
+                                  _run(
+                                    () => widget.controller.addGroupMembers(
+                                      widget.group.id,
+                                      {peer.fingerprint},
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            _ErrorLine(_failure),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.close),
         ),
       ],
     );

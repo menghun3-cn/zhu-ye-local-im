@@ -65,20 +65,33 @@ final class ConversationReading {
   bool get isEmpty => _openedThrough.isEmpty && lastPeer == null;
 
   /// When [peer]'s conversation was last open, or null if never.
-  DateTime? openedThrough(Fingerprint peer) => _openedThrough[peer.hex];
+  DateTime? openedThrough(Fingerprint peer) => openedThroughKey(peer.hex);
+
+  /// When the conversation keyed [key] was last open, or null if never.
+  ///
+  /// [key] is whatever names the conversation — a peer's fingerprint hex for
+  /// a direct one, a `g:`-prefixed id for a group. The map never cared what
+  /// the key meant; only the callers did.
+  DateTime? openedThroughKey(String key) => _openedThrough[key];
 
   /// Whether [peer]'s conversation has ever been opened.
-  bool hasOpened(Fingerprint peer) => _openedThrough.containsKey(peer.hex);
+  bool hasOpened(Fingerprint peer) => hasOpenedKey(peer.hex);
+
+  /// Whether the conversation keyed [key] has ever been opened.
+  bool hasOpenedKey(String key) => _openedThrough.containsKey(key);
 
   /// Records that [peer]'s conversation is being read as of [at].
   ///
   /// Monotonic: a later mark never moves the watermark backwards, so a clock
   /// that stepped back — a timezone change, an NTP correction — cannot make a
   /// conversation a user has read show everything again as unread.
-  void markOpened(Fingerprint peer, DateTime at) {
-    final current = _openedThrough[peer.hex];
+  void markOpened(Fingerprint peer, DateTime at) => markOpenedKey(peer.hex, at);
+
+  /// Records that the conversation keyed [key] is being read as of [at].
+  void markOpenedKey(String key, DateTime at) {
+    final current = _openedThrough[key];
     if (current != null && !at.isAfter(current)) return;
-    _openedThrough[peer.hex] = at;
+    _openedThrough[key] = at;
   }
 
   /// How many messages in [latest]'s conversation [peer] has not read yet.
@@ -91,8 +104,14 @@ final class ConversationReading {
   int unreadFor(
     Fingerprint peer,
     Iterable<({bool incoming, DateTime at})> messages,
+  ) => unreadForKey(peer.hex, messages);
+
+  /// How many messages in the conversation keyed [key] are unread.
+  int unreadForKey(
+    String key,
+    Iterable<({bool incoming, DateTime at})> messages,
   ) {
-    final opened = _openedThrough[peer.hex];
+    final opened = _openedThrough[key];
     var count = 0;
     for (final message in messages) {
       if (!message.incoming) continue;
@@ -119,9 +138,12 @@ final class ConversationReading {
   /// Used when the user clears the conversation itself: a watermark with no
   /// messages to compare against is not history, and leaving it behind would
   /// make a new first message look as though it had already been read.
-  void forget(Fingerprint peer) {
-    _openedThrough.remove(peer.hex);
-    if (lastPeer == peer.hex) lastPeer = null;
+  void forget(Fingerprint peer) => forgetKey(peer.hex);
+
+  /// Forgets everything about the conversation keyed [key].
+  void forgetKey(String key) {
+    _openedThrough.remove(key);
+    if (lastPeer == key) lastPeer = null;
   }
 
   /// This state as JSON.

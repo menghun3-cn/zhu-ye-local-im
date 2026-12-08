@@ -235,6 +235,10 @@ final class TransferView {
     this.settledAt,
     this.send,
     this.unsent = false,
+    this.group,
+    this.mentions = const [],
+    this.mentionsMe = false,
+    this.groupQueued = false,
   });
 
   /// The Transfer's id, unique within the Session it belongs to.
@@ -247,7 +251,36 @@ final class TransferView {
   final PayloadKind kind;
 
   /// The Device on the other end.
+  ///
+  /// For a message inside a group this is the *author* — the member that
+  /// said it, or this Device for its own copy — because a group message is
+  /// one message however many Sessions carried it, and the question a bubble
+  /// asks of [peer] is "who said this", not "which wire did it arrive on".
+  /// [group] is what says which conversation it belongs to.
   final Fingerprint peer;
+
+  /// The group this message belongs to, or null for a direct conversation.
+  final String? group;
+
+  /// The members a group message @-mentions.
+  final List<Fingerprint> mentions;
+
+  /// Whether this Device is one of the mentioned members.
+  ///
+  /// What turns a mention into the badge a mentioned member sees — the same
+  /// fact on every member's screen, because it is a property of the message
+  /// rather than of who is looking.
+  final bool mentionsMe;
+
+  /// Whether this is a group message still owed to members that were
+  /// unreachable when it was sent.
+  ///
+  /// The group counterpart of [unsent]: nothing is in flight and nothing was
+  /// refused — the message is queued and will go out when the member's
+  /// Session comes up. It is drawn with the same "not delivered yet" weight
+  /// an unsent draft carries, but it is not a draft: there is no resend for
+  /// the user to press, because the queue retries on its own.
+  final bool groupQueued;
 
   /// When this Transfer entered the conversation.
   ///
@@ -349,9 +382,14 @@ final class TransferView {
   ///
   /// [id] alone is unique only within the Session that carried the Transfer,
   /// and a conversation outlives every Session that wrote to it — so a message
-  /// that has to be found again after a restart is named by the pair. See
-  /// [messageHandle].
-  String get handle => messageHandle(peer, id);
+  /// that has to be found again after a restart is named by the pair. A group
+  /// message is named by the triple its sender minted: see [groupMessageHandle].
+  String get handle {
+    final groupId = group;
+    return groupId == null
+        ? messageHandle(peer, id)
+        : groupMessageHandle(groupId, peer, id);
+  }
 
   /// Whether this Device has to answer before anything moves.
   bool get needsDecision =>
@@ -378,7 +416,13 @@ final class TransferView {
       PayloadKind.text || PayloadKind.emoji => text != null && text!.isNotEmpty,
       PayloadKind.file ||
       PayloadKind.image => localPath != null && names.length == 1,
-      PayloadKind.clipboard => false,
+      // Group envelopes and management operations are not content a forward
+      // could carry: the envelope names a group this Device may not share
+      // with the target, and an operation is a fact about one group's state,
+      // not a message to pass on.
+      PayloadKind.clipboard ||
+      PayloadKind.group ||
+      PayloadKind.groupCtl => false,
     };
   }
 
@@ -638,6 +682,10 @@ enum AppRefusal {
   /// A folder send named more files than one Offer may carry.
   tooManyFiles,
 
+  /// A group was asked for that this Device no longer holds, or that has
+  /// been dissolved.
+  groupUnavailable,
+
   /// A folder send totals more bytes than one Offer may carry.
   filesTooLarge,
 
@@ -670,4 +718,58 @@ final class AppStateException implements Exception {
   String toString() => detail == null
       ? 'AppStateException: $refusal'
       : 'AppStateException: $refusal ($detail)';
+}
+
+/// One chat group, as a UI renders it.
+///
+/// The conversation-list counterpart of [PeerView]: assembled from the
+/// stored [GroupRecord] plus what is true right now — which members have a
+/// Session — so the list can say "3 of 5 online" without asking the record
+/// anything it does not know.
+final class GroupView {
+  const GroupView({
+    required this.id,
+    required this.name,
+    required this.members,
+    required this.onlineCount,
+    required this.isCreator,
+    required this.dissolved,
+  });
+
+  /// The group's stable id.
+  final String id;
+
+  /// What the group is called.
+  final String name;
+
+  /// Every member's Fingerprint, this Device included when it is one.
+  final Set<Fingerprint> members;
+
+  /// How many members have a Session open right now, this Device included.
+  final int onlineCount;
+
+  /// Whether this Device created the group — and so alone may rename it,
+  /// change its membership or dissolve it.
+  final bool isCreator;
+
+  /// Whether the group was dissolved. Its conversation stays as read-only
+  /// history; it simply stops taking messages.
+  final bool dissolved;
+
+  /// How many members the group has, online or not.
+  int get memberCount => members.length;
+
+  /// Whether [fingerprint] is in the group.
+  bool has(Fingerprint fingerprint) => members.contains(fingerprint);
+}
+
+/// The conversation key [view] belongs to.
+///
+/// A peer's fingerprint hex for a direct conversation, a `g:`-prefixed id
+/// for a group — the same key [ConversationReading] marks opened and the
+/// conversation list selects by, so unread counts and selection can never
+/// disagree about which conversation a message is in.
+String conversationKeyOf(TransferView view) {
+  final group = view.group;
+  return group == null ? view.peer.hex : groupConversationKey(group);
 }

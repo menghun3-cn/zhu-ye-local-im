@@ -2096,4 +2096,135 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get aiDeleteGroupBody =>
       'The group disappears from /v1/models. Groups that list it as a member keep the reference but it will no longer resolve.';
+
+  @override
+  String get kindGroup => 'Group';
+
+  @override
+  String get kindGroupCtl => 'Group update';
+
+  @override
+  String get refusalGroupUnavailable =>
+      'That group is no longer available on this Device.';
+
+  @override
+  String get newGroup => 'New group';
+
+  @override
+  String get createGroupTitle => 'Start a group chat';
+
+  @override
+  String get fieldGroupName => 'Group name';
+
+  @override
+  String get groupNameHint => 'Shown to every member';
+
+  @override
+  String get groupNameRequired => 'Give the group a name.';
+
+  @override
+  String get groupMembersField => 'Members';
+
+  @override
+  String get groupMembersHint => 'Devices in your Owner Group';
+
+  @override
+  String get groupNoMembers => 'Pick at least one other Device.';
+
+  @override
+  String get groupNoCandidates =>
+      'No other Devices are in your Owner Group yet.';
+
+  @override
+  String get groupCreate => 'Create';
+
+  @override
+  String groupMembersSummary(int total, int online) {
+    return '$total Devices · $online online';
+  }
+
+  @override
+  String get groupDissolvedBadge => 'Dissolved';
+
+  @override
+  String get groupReadOnly =>
+      'This group was dissolved. Its history stays readable, but nothing more can be sent.';
+
+  @override
+  String get groupRename => 'Rename group';
+
+  @override
+  String get groupManageMembers => 'Manage members';
+
+  @override
+  String get groupAddMembers => 'Add members';
+
+  @override
+  String get groupRemoveMember => 'Remove from group';
+
+  @override
+  String get groupDissolve => 'Dissolve group';
+
+  @override
+  String get groupDissolveConfirmTitle => 'Dissolve this group?';
+
+  @override
+  String get groupDissolveConfirmBody =>
+      'The group ends for every member. Its history stays readable on each Device, and nothing more can be sent.';
+
+  @override
+  String get groupDissolveConfirmAction => 'Dissolve';
+
+  @override
+  String get deleteGroupConfirmTitle => 'Delete this group?';
+
+  @override
+  String get deleteGroupConfirmBody =>
+      'The group and its history are removed from this Device only. Other members keep theirs.';
+
+  @override
+  String get groupEventCreate => 'Group created';
+
+  @override
+  String get groupEventRename => 'Group renamed';
+
+  @override
+  String groupEventAdd(String name) {
+    return '$name joined';
+  }
+
+  @override
+  String groupEventRemove(String name) {
+    return '$name was removed';
+  }
+
+  @override
+  String get groupEventDissolve => 'Group dissolved';
+
+  @override
+  String get sysQueueFull =>
+      'Some queued messages were dropped — too many were waiting to be sent.';
+
+  @override
+  String get sysSendFailed => 'A queued message could not be delivered.';
+
+  @override
+  String get messageGroupQueued => 'Queued';
+
+  @override
+  String get messageGroupQueuedHint => 'Waiting for a member to come online';
+
+  @override
+  String get mentionedYou => 'Mentioned you';
+
+  @override
+  String get groupMembersTitle => 'Members';
+
+  @override
+  String get groupMemberSelf => 'this Device';
+
+  @override
+  String groupMemberRemoveConfirm(String name) {
+    return 'Remove $name from the group?';
+  }
 }
