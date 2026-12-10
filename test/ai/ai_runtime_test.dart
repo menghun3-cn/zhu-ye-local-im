@@ -22,7 +22,7 @@ void main() {
     // First open seeds the public providers once: enabled, with their
     // shared credentials already in place.
     expect(config.builtinsSeeded, isTrue);
-    expect(config.providers.map((p) => p.id), ['opencode-zen', 'kilo']);
+    expect(config.providers.map((p) => p.id), ['kilo']);
     expect(config.providers.every((p) => p.enabled), isTrue);
     // The gateway defaults on: loopback is nil-risk behind the token, and
     // "configure once, use everywhere" needs it listening without a detour
@@ -52,31 +52,21 @@ void main() {
     await runtime.save(config);
 
     final reloaded = await runtime.load();
-    expect(reloaded.providers.map((p) => p.id), [
-      'opencode-zen',
-      'kilo',
-      'local',
-    ]);
+    expect(reloaded.providers.map((p) => p.id), ['kilo', 'local']);
     expect(reloaded.providers.last.models.single.enabled, isTrue);
   });
 
   test('builtins are seeded once and a deletion stays deleted', () async {
     var config = await runtime.load();
-    expect(config.providers, hasLength(2));
+    expect(config.providers, hasLength(1));
 
-    // The user removes Kilo; the next open must not resurrect it.
-    await runtime.save(
-      config.copyWith(
-        providers: [
-          for (final p in config.providers)
-            if (p.id != 'kilo') p,
-        ],
-      ),
-    );
+    // The user removes Kilo — the only builtin — and the next open must
+    // not resurrect it.
+    await runtime.save(config.copyWith(providers: const []));
     await runtime.dispose();
     runtime = await AiRuntime.open(directory.path);
     config = await runtime.load();
-    expect(config.providers.map((p) => p.id), ['opencode-zen']);
+    expect(config.providers, isEmpty);
     expect(config.builtinsSeeded, isTrue);
   });
 

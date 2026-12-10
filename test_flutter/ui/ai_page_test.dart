@@ -87,8 +87,8 @@ void main() {
     // Switching to providers shows the configured catalogue.
     await tester.tap(find.widgetWithText(Tab, l10n.aiSectionProviders));
     await tester.pumpAndSettle();
-    expect(find.text('OpenCode Zen'), findsOneWidget);
     expect(find.text('Kilo'), findsOneWidget);
+    expect(find.text('OpenCode Zen'), findsNothing);
     expect(find.text(l10n.aiAddProvider), findsOneWidget);
   });
 

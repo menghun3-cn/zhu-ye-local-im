@@ -5,8 +5,8 @@ enum AiProviderKind {
   /// A built-in vendor preset whose endpoints can still be overridden.
   preset,
 
-  /// A provider the app seeds on first run (OpenCode Zen, Kilo) — public
-  /// endpoints with a shared credential, enabled out of the box.
+  /// A provider the app seeds on first run (Kilo) — a public endpoint
+  /// with a shared credential, enabled out of the box.
   builtin,
 
   /// An arbitrary OpenAI/Anthropic/Gemini-compatible endpoint the user typed.
