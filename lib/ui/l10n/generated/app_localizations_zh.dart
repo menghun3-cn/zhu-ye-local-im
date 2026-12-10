@@ -2005,4 +2005,171 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get aiDeleteGroupBody =>
       '该路由组将从 /v1/models 中消失。把它列为成员的其他路由组会保留该引用，但将无法再解析。';
+
+  @override
+  String get kindGroup => '群聊';
+
+  @override
+  String get kindGroupCtl => '群更新';
+
+  @override
+  String get refusalGroupUnavailable => '该群在本设备上已不可用。';
+
+  @override
+  String get newGroup => '发起群聊';
+
+  @override
+  String get createGroupTitle => '发起群聊';
+
+  @override
+  String get fieldGroupName => '群名称';
+
+  @override
+  String get groupNameHint => '所有成员都能看到';
+
+  @override
+  String get groupNameRequired => '请填写群名称。';
+
+  @override
+  String get groupMembersField => '成员';
+
+  @override
+  String get groupMembersHint => '设备组内的设备';
+
+  @override
+  String get groupNoMembers => '至少选择一台其他设备。';
+
+  @override
+  String get groupNoCandidates => '设备组里还没有其他设备。';
+
+  @override
+  String get groupCreate => '创建';
+
+  @override
+  String groupMembersSummary(int total, int online) {
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: '$total 台设备',
+    );
+    return '$_temp0 · $online 台在线';
+  }
+
+  @override
+  String get groupDissolvedBadge => '已解散';
+
+  @override
+  String get groupReadOnly => '群聊已解散，历史消息仍可查看，但不能再发送。';
+
+  @override
+  String get groupRename => '重命名群聊';
+
+  @override
+  String get groupManageMembers => '管理成员';
+
+  @override
+  String get groupAddMembers => '添加成员';
+
+  @override
+  String get groupRemoveMember => '移出群聊';
+
+  @override
+  String get groupDissolve => '解散群聊';
+
+  @override
+  String get groupDissolveConfirmTitle => '解散群聊？';
+
+  @override
+  String get groupDissolveConfirmBody => '群聊对所有成员结束，各设备上的历史记录仍保留，且不能再发送消息。';
+
+  @override
+  String get groupDissolveConfirmAction => '解散';
+
+  @override
+  String get groupLeave => '退出群聊';
+
+  @override
+  String get groupLeaveConfirmTitle => '退出群聊？';
+
+  @override
+  String get groupLeaveConfirmBody => '退出后将不再收到群聊消息，也不能再发送。创建者可以将你重新加入。';
+
+  @override
+  String get groupLeaveConfirmAction => '退出';
+
+  @override
+  String get deleteGroupConfirmTitle => '删除群聊？';
+
+  @override
+  String get deleteGroupConfirmBody => '群聊及其历史仅从本设备删除，其他成员不受影响。';
+
+  @override
+  String get groupEventCreate => '群聊已创建';
+
+  @override
+  String get groupEventRename => '群聊已重命名';
+
+  @override
+  String groupEventAdd(String name) {
+    return '$name 加入了群聊';
+  }
+
+  @override
+  String groupEventRemove(String name) {
+    return '$name 被移出了群聊';
+  }
+
+  @override
+  String get groupEventDissolve => '群聊已解散';
+
+  @override
+  String groupEventLeave(String name) {
+    return '$name 已退出群聊';
+  }
+
+  @override
+  String get sysQueueFull => '部分排队消息已丢弃——等待发送的消息过多。';
+
+  @override
+  String get sysSendFailed => '一条排队消息未能送达。';
+
+  @override
+  String get messageGroupQueued => '排队中';
+
+  @override
+  String get messageGroupQueuedHint => '等待成员上线后发送';
+
+  @override
+  String groupOwedMembers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '正在送达给其余 $count 位成员',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get mentionedYou => '提到了你';
+
+  @override
+  String get groupMembersTitle => '成员';
+
+  @override
+  String get groupMemberSelf => '本机';
+
+  @override
+  String groupMemberRemoveConfirm(String name) {
+    return '将 $name 移出群聊？';
+  }
+
+  @override
+  String groupRemoveMemberTooltip(String name) {
+    return '将 $name 移出群聊';
+  }
+
+  @override
+  String groupAddMemberTooltip(String name) {
+    return '将 $name 加入群聊';
+  }
 }

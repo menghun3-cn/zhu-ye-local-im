@@ -3684,6 +3684,288 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The group disappears from /v1/models. Groups that list it as a member keep the reference but it will no longer resolve.'**
   String get aiDeleteGroupBody;
+
+  /// No description provided for @kindGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Group'**
+  String get kindGroup;
+
+  /// No description provided for @kindGroupCtl.
+  ///
+  /// In en, this message translates to:
+  /// **'Group update'**
+  String get kindGroupCtl;
+
+  /// No description provided for @refusalGroupUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'That group is no longer available on this Device.'**
+  String get refusalGroupUnavailable;
+
+  /// No description provided for @newGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'New group'**
+  String get newGroup;
+
+  /// No description provided for @createGroupTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a group chat'**
+  String get createGroupTitle;
+
+  /// No description provided for @fieldGroupName.
+  ///
+  /// In en, this message translates to:
+  /// **'Group name'**
+  String get fieldGroupName;
+
+  /// No description provided for @groupNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Shown to every member'**
+  String get groupNameHint;
+
+  /// No description provided for @groupNameRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Give the group a name.'**
+  String get groupNameRequired;
+
+  /// No description provided for @groupMembersField.
+  ///
+  /// In en, this message translates to:
+  /// **'Members'**
+  String get groupMembersField;
+
+  /// No description provided for @groupMembersHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Devices in your Owner Group'**
+  String get groupMembersHint;
+
+  /// No description provided for @groupNoMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick at least one other Device.'**
+  String get groupNoMembers;
+
+  /// No description provided for @groupNoCandidates.
+  ///
+  /// In en, this message translates to:
+  /// **'No other Devices are in your Owner Group yet.'**
+  String get groupNoCandidates;
+
+  /// No description provided for @groupCreate.
+  ///
+  /// In en, this message translates to:
+  /// **'Create'**
+  String get groupCreate;
+
+  /// No description provided for @groupMembersSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{total, plural, =1{1 Device} other{{total} Devices}} · {online} online'**
+  String groupMembersSummary(int total, int online);
+
+  /// No description provided for @groupDissolvedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Dissolved'**
+  String get groupDissolvedBadge;
+
+  /// No description provided for @groupReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'This group was dissolved. Its history stays readable, but nothing more can be sent.'**
+  String get groupReadOnly;
+
+  /// No description provided for @groupRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename group'**
+  String get groupRename;
+
+  /// No description provided for @groupManageMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage members'**
+  String get groupManageMembers;
+
+  /// No description provided for @groupAddMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Add members'**
+  String get groupAddMembers;
+
+  /// No description provided for @groupRemoveMember.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from group'**
+  String get groupRemoveMember;
+
+  /// No description provided for @groupDissolve.
+  ///
+  /// In en, this message translates to:
+  /// **'Dissolve group'**
+  String get groupDissolve;
+
+  /// No description provided for @groupDissolveConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Dissolve this group?'**
+  String get groupDissolveConfirmTitle;
+
+  /// No description provided for @groupDissolveConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The group ends for every member. Its history stays readable on each Device, and nothing more can be sent.'**
+  String get groupDissolveConfirmBody;
+
+  /// No description provided for @groupDissolveConfirmAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Dissolve'**
+  String get groupDissolveConfirmAction;
+
+  /// No description provided for @groupLeave.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave group'**
+  String get groupLeave;
+
+  /// No description provided for @groupLeaveConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave this group?'**
+  String get groupLeaveConfirmTitle;
+
+  /// No description provided for @groupLeaveConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'You stop receiving this group\'s messages and can no longer send to it. The creator can add you back.'**
+  String get groupLeaveConfirmBody;
+
+  /// No description provided for @groupLeaveConfirmAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave'**
+  String get groupLeaveConfirmAction;
+
+  /// No description provided for @deleteGroupConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this group?'**
+  String get deleteGroupConfirmTitle;
+
+  /// No description provided for @deleteGroupConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The group and its history are removed from this Device only. Other members keep theirs.'**
+  String get deleteGroupConfirmBody;
+
+  /// No description provided for @groupEventCreate.
+  ///
+  /// In en, this message translates to:
+  /// **'Group created'**
+  String get groupEventCreate;
+
+  /// No description provided for @groupEventRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Group renamed'**
+  String get groupEventRename;
+
+  /// No description provided for @groupEventAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} joined'**
+  String groupEventAdd(String name);
+
+  /// No description provided for @groupEventRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} was removed'**
+  String groupEventRemove(String name);
+
+  /// No description provided for @groupEventDissolve.
+  ///
+  /// In en, this message translates to:
+  /// **'Group dissolved'**
+  String get groupEventDissolve;
+
+  /// No description provided for @groupEventLeave.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} left'**
+  String groupEventLeave(String name);
+
+  /// No description provided for @sysQueueFull.
+  ///
+  /// In en, this message translates to:
+  /// **'Some queued messages were dropped — too many were waiting to be sent.'**
+  String get sysQueueFull;
+
+  /// No description provided for @sysSendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'A queued message could not be delivered.'**
+  String get sysSendFailed;
+
+  /// No description provided for @messageGroupQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued'**
+  String get messageGroupQueued;
+
+  /// No description provided for @messageGroupQueuedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for a member to come online'**
+  String get messageGroupQueuedHint;
+
+  /// No description provided for @groupOwedMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Reaching 1 more member} other{Reaching {count} more members}}'**
+  String groupOwedMembers(int count);
+
+  /// No description provided for @mentionedYou.
+  ///
+  /// In en, this message translates to:
+  /// **'Mentioned you'**
+  String get mentionedYou;
+
+  /// No description provided for @groupMembersTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Members'**
+  String get groupMembersTitle;
+
+  /// No description provided for @groupMemberSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'this Device'**
+  String get groupMemberSelf;
+
+  /// No description provided for @groupMemberRemoveConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name} from the group?'**
+  String groupMemberRemoveConfirm(String name);
+
+  /// No description provided for @groupRemoveMemberTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name} from the group'**
+  String groupRemoveMemberTooltip(String name);
+
+  /// No description provided for @groupAddMemberTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Add {name} to the group'**
+  String groupAddMemberTooltip(String name);
 }
 
 class _AppLocalizationsDelegate

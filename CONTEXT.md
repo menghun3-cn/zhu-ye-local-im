@@ -89,6 +89,14 @@ _Avoid_: Send, Upload, Share, Job, Task, Push
 The negotiated exchange that carries a Transfer, from offer to completion.
 _Avoid_: Connection, Channel, Stream, Socket
 
+**Chat Group**:
+A named subset of an Owner Group's Devices that shares one conversation.
+Only the Device that created it may rename it, change its membership or
+dissolve it; every member may chat and @-mention. The Owner Group is the
+trust boundary the group lives inside — membership in a Chat Group is a
+conversation rule, not a pairing fact.
+_Avoid_: Group (alone — say Owner Group or Chat Group), Chat Room, Channel
+
 ### Clipboard
 
 **ClipboardEntry**:
