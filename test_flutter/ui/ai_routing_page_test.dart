@@ -68,17 +68,17 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.served,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('OpenCode Zen'), findsOneWidget);
-    expect(find.text('Kilo'), findsNothing);
+    expect(find.text('Kilo'), findsOneWidget);
+    expect(find.text('OpenCode Zen'), findsNothing);
   });
 
   testWidgets('tapping a provider node reports its id', (tester) async {
@@ -113,19 +113,19 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.served,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
 
-    await tester.tap(find.text('OpenCode Zen'));
+    await tester.tap(find.text('Kilo'));
     await tester.pump();
-    expect(tapped, 'opencode-zen');
+    expect(tapped, 'kilo');
   });
 
   testWidgets('concurrent requests fly leaves in different shades', (
@@ -158,12 +158,12 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.failed,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
       '',
       true,
     );
@@ -171,13 +171,13 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'kilo/kilo-auto/free',
+      'kilo/openrouter/free',
     );
     // A second, unrelated call gets its own shade.
     runtime.router.emitRouteEventForTest(
       2,
       AiRoutePhase.attempt,
-      'opencode-zen/deepseek-v4.1-flash-free',
+      'kilo/openrouter/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
@@ -234,7 +234,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     // The broadcast event lands a microtask later, and a leaf's ticker
     // needs frames to establish its baseline before elapsed time counts
@@ -250,7 +250,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.served,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     // Mid-return the leaf still exists and now shows its hollow bead;
     // the reverse leg is proportional to remaining progress, so a short
@@ -291,7 +291,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
@@ -307,7 +307,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.progress,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
       '',
       false,
       1234,
@@ -320,7 +320,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.served,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -378,7 +378,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     // Let the leaf finish its outbound leg and park at the provider: the
@@ -397,7 +397,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.served,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -449,7 +449,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
@@ -460,7 +460,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.served,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -473,7 +473,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       2,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
@@ -516,7 +516,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
@@ -524,14 +524,14 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.served,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     runtime.router.emitRouteEventForTest(
       2,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -542,7 +542,7 @@ void main() {
     runtime.router.emitRouteEventForTest(
       2,
       AiRoutePhase.served,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 900));
@@ -676,16 +676,16 @@ void main() {
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.attempt,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
     );
     runtime.router.emitRouteEventForTest(
       1,
       AiRoutePhase.failed,
-      'opencode-zen/mimo-v2.6-flash-free',
+      'kilo/kilo-auto/free',
       '',
       true,
       null,
-      'opencode-zen answered HTTP 403',
+      'kilo answered HTTP 403',
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));

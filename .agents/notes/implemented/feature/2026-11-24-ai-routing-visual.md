@@ -25,27 +25,23 @@ credential — there was no zero-configuration path at all.
 
 ## Decision
 
-**Two public providers ship enabled.** `aiBuiltinProviders`
-(`builtin_providers.dart`) lists OpenCode Zen and Kilo — endpoints with a
-shared credential (`public` / `anonymous`), no signup. `AiRuntime.open`
-seeds them into `providers.json` exactly once, guarded by a new
-`AiConfig.builtinsSeeded` flag: an absent id is appended, a present id is
-left alone, and the flag flips either way. A user who deletes a built-in
-keeps it deleted; a user who repoints an endpoint is never overwritten.
-The seeded model lists are deliberately small — both upstreams rotate
-their free catalogue, and a stale id fails honestly on use until the
-editor's fetch button refreshes it. No network fetch happens at seed
-time: first-launch latency must not depend on an external API.
+**A public provider ships enabled.** `aiBuiltinProviders`
+(`builtin_providers.dart`) lists Kilo — a public endpoint with a shared
+credential (`anonymous`), no signup. `AiRuntime.open` seeds it into
+`providers.json` exactly once, guarded by a new `AiConfig.builtinsSeeded`
+flag: an absent id is appended, a present id is left alone, and the flag
+flips either way. A user who deletes the built-in keeps it deleted; a
+user who repoints the endpoint is never overwritten. The seeded model
+list is deliberately small — the upstream rotates its free catalogue,
+and a stale id fails honestly on use until the editor's fetch button
+refreshes it. No network fetch happens at seed time: first-launch
+latency must not depend on an external API.
 
 Kilo's endpoint is `https://api.kilo.ai/api/openrouter/v1` — verified
 live: anonymous `Bearer anonymous` returns real completions, and the
-model catalogue answers on both `/models` and `/v1/models`. Zen's three
-usable routes were provided by the requester and checked against the
-codecs' path rules: `openaiChat`/`openaiResponses` on
-`https://opencode.ai/zen/v1`, `anthropic` on `https://opencode.ai/zen`
-(the codec appends `/v1/messages` itself). Zen's Gemini route is *not*
-seeded — it speaks Zen's own model-path shape, not the Google-native
-`/v1beta` layout the Gemini codec emits.
+model catalogue answers on both `/models` and `/v1/models`. A second
+seed, OpenCode Zen, was dropped later — see
+[the removal note](../simplification/2026-12-10-drop-opencode-zen-builtin.md).
 
 **The router broadcasts its route.** `AiRouter` gained
 `Stream<AiRouteEvent> events` — `attempt`/`served`/`failed` per concrete
@@ -183,7 +179,7 @@ fatally, plus `reason` — the upstream's own failure text (the exception
 message, or the stream's error frame). The view keeps `member →
 cooldown-until`, `member → last-fatal-error`, and `member → reason`
 maps, aggregates them worst-first onto each provider
-node ("Cooling 42s · opencode-zen answered HTTP 403" in amber,
+node ("Cooling 42s · kilo answered HTTP 403" in amber,
 "Last request failed · …" in red for 30s — the reason shares the status
 line and ellipsizes like the rest of it), and
 seeds cooldowns already in flight from `AiRouter.coolingDownUntil` — so
@@ -274,10 +270,10 @@ amber for "wait", red stays for "failed".
 
 ## Consequences
 
-- Fresh installs get two working providers with zero configuration. Both
-  are free-tier public endpoints: rate limits, catalog churn, and Zen's
-  current anonymous 429s are upstream facts the UI surfaces honestly
-  (the routing page shows the failed flight) rather than bugs to hide.
+- Fresh installs get one working provider with zero configuration — a
+  free-tier public endpoint whose rate limits and catalog churn are
+  upstream facts the UI surfaces honestly (the routing page shows the
+  failed flight) rather than bugs to hide.
 - `providers.json` gains `builtinsSeeded`; older files read `false` and
   are seeded on next open — which is correct, since they predate the
   feature.

@@ -4,5 +4,5 @@
 # translation-pairing verifier:
 #   git hash-object -- 2026-11-24-ai-routing-visual.md
 #   git hash-object -- 2026-11-24-ai-routing-visual.zh.md
-2026-11-24-ai-routing-visual.md: 87e3752e680f1355bee9388219d07415e27b8193
-2026-11-24-ai-routing-visual.zh.md: b0a20e7b81b117256d334e7259b2cbd7db5fb3a1
+2026-11-24-ai-routing-visual.md: ba35cff34960aeeae1f2d078939a74d2da76d55c
+2026-11-24-ai-routing-visual.zh.md: 085144219312b3e62c57c3ba0a2af92b22feceda
