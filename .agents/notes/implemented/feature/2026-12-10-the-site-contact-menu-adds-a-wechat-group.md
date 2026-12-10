@@ -22,4 +22,4 @@ The site's 联系 dropdown gains a second item, 微信群, linking to `https://c
 
 - Mobile readers reach both groups through the same flat menu items as desktop readers.
 - `contact.menghun3.cc` is an external short-link page outside this repository; if it moves, only `site/index.html` needs the new address.
-- The WeChat entry's description reads 「备选交流群」 because the QQ group remains the primary feedback channel.
+- Both entries carry 「反馈问题或建议」 as their description; the QQ and WeChat groups are parallel feedback channels.
