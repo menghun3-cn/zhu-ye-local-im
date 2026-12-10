@@ -1440,6 +1440,14 @@ class _GroupTile extends StatelessWidget {
         entry.group!.onlineCount,
       );
     }
+    // A management record's text is operation JSON — `{"v":1,"g":…}` — or a
+    // `sys:` marker, neither of which is a sentence. The same decode the
+    // conversation's system line uses turns it into words here, so the row
+    // says "Alice renamed the group" rather than a wire fragment.
+    if (latest.kind == PayloadKind.groupCtl) {
+      final system = describeGroupSystemMessage(latest, controller, l10n);
+      if (system != null) return system;
+    }
     final text = latest.text;
     if (latest.kind == PayloadKind.text &&
         text != null &&
