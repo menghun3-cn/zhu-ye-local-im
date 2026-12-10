@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_transfer/ui/app.dart';
 import 'package:local_transfer/ui/conversation_view.dart';
@@ -15,6 +16,8 @@ void main() {
     WidgetTester tester, {
     required TextEditingController message,
     VoidCallback? onPolish,
+    VoidCallback? onSend,
+    bool inputEnabled = true,
   }) {
     return tester.pumpWidget(
       MaterialApp(
@@ -25,11 +28,12 @@ void main() {
         home: Scaffold(
           body: ConversationComposer(
             message: message,
-            onSend: () {},
+            onSend: onSend ?? () {},
             onPaste: () async => false,
             onAttach: () {},
             onAttachFolder: () {},
             onPolish: onPolish,
+            inputEnabled: inputEnabled,
           ),
         ),
       ),
@@ -85,5 +89,37 @@ void main() {
       find.descendant(of: polishTool(), matching: find.byType(IconButton)),
     );
     expect(button.onPressed, isNull);
+  });
+
+  testWidgets('a frozen draft cannot be sent by button or by Enter', (
+    tester,
+  ) async {
+    final message = TextEditingController(text: 'draft');
+    addTearDown(message.dispose);
+    var sends = 0;
+    await pumpComposer(
+      tester,
+      message: message,
+      onSend: () => sends++,
+      inputEnabled: false,
+    );
+
+    // The send button still answers the click — grey is a look, not a
+    // refusal — so the freeze has to live in the send itself. A send
+    // released while a polish owns the draft would clear the box the
+    // 替换 is about to fill.
+    await tester.tap(find.widgetWithText(FilledButton, l10n.send));
+    await tester.pump();
+    expect(sends, 0, reason: 'the button road is frozen too');
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(sends, 0, reason: 'and so is the Enter road');
+
+    // Nor may the field be written while frozen: read-only is the freeze
+    // the typing road answers to.
+    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
   });
 }

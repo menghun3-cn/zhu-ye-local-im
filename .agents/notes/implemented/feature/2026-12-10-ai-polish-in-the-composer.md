@@ -25,12 +25,18 @@ that demands the polished text and nothing else; the reply is shown in an
 `AlertDialog` as selectable text, and only 替换 writes it back into the
 message controller with the caret at the end. Every failure is a top toast —
 `AiNoModelException` (nothing exposed) and `AiRequestException` get distinct
-sentences — and the draft is untouched on any of them. While a request is in
-flight the tool greys out, the field goes read-only (the claimed paste and
-line-break chords check the same flag, because a read-only `TextField`
-does not stop them writing the controller), and on an empty box the tool
-is disabled outright — the rewrite replaces the whole draft, so edits made
-during the wait would be silently overwritten.
+sentences — and the draft is untouched on any of them. From the tap until
+the preview dialog closes the composer is frozen: the tool greys out, the
+field goes read-only (the claimed paste and line-break chords check the
+same flag, because a read-only `TextField` does not stop them writing the
+controller), the send rests (a send would clear the box the 替换 is about
+to fill), and drops are refused. On an empty box the tool is disabled
+outright — the rewrite replaces the whole draft, so edits made during the
+wait would be silently overwritten. A reply that arrives after the user
+switched tabs or covered the route is discarded with a toast rather than
+popped over the wrong surface (the `Visibility.of`/`isCurrentOf` pair the
+`DropTarget` already uses), and the write-back itself re-checks that the
+box still holds the snapshot it polished.
 
 Which model answers lives in `AiConfig.defaultModel` — a `provider/model` or
 `group/<id>` reference, absent meaning automatic — edited on a new fifth
@@ -84,4 +90,6 @@ announce the missing configuration as a toast.
 preference, the configured default, stale and unparseable fallbacks, the
 empty case — and the request contract against a fake transport: the system
 prompt and draft shape, the trimmed reply, and the no-model and empty-reply
-errors.
+errors. `test_flutter/ui/composer_polish_test.dart` pins the tool's states
+and the frozen-draft contract: with `inputEnabled` false neither the send
+button nor Enter asks `onSend`, and the field is read-only.

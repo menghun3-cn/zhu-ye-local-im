@@ -20,10 +20,15 @@ composer 工具行在文件夹图标右边新增一个 `ComposerTool`（`auto_aw
 固定 system prompt，要求模型只输出美化文本；回复先在 `AlertDialog` 里以
 可选中文本展示，只有「替换」才把它写回消息控制器并把光标放到末尾。任何
 失败都是顶部 toast——`AiNoModelException`（没有可用模型）与
-`AiRequestException` 用不同的文案——草稿保持不动。请求进行中工具置灰、
-输入框转只读（被占用的粘贴与换行快捷键检查同一个标志，因为只读的
-`TextField` 拦不住它们直接写控制器），输入框为空时工具直接禁用——
-改写会替换整段草稿，等待期间的编辑会被静默覆盖。
+`AiRequestException` 用不同的文案——草稿保持不动。从点击到预览对话框
+关闭，composer 全程冻结：工具置灰、输入框转只读（被占用的粘贴与换行
+快捷键检查同一个标志，因为只读的 `TextField` 拦不住它们直接写控制器）、
+发送休眠（发送会清空输入框，而「替换」正要往里填）、拖放也被拒绝。
+输入框为空时工具直接禁用——改写会替换整段草稿，等待期间的编辑会被
+静默覆盖。回复在用户切走 tab 或会话被路由覆盖后才到达时，结果连同
+toast 一起丢弃，而不是弹在错误的页面上（用的是 `DropTarget` 已有的
+`Visibility.of`/`isCurrentOf` 组合）；写回前还会复核输入框仍是当初
+美化的那份快照。
 
 用哪个模型存在 `AiConfig.defaultModel`——`provider/model` 或
 `group/<id>` 引用，缺省即自动——在 `AiPage` 新增的第五个标签「设置」里
@@ -69,3 +74,6 @@ toast 宣告缺失的配置。
 `test/ai/text_polish_test.dart` 覆盖引用解析——路由组优先、配置默认值、
 失效与无法解析的回退、空配置——以及对假 transport 的请求契约：system
 prompt 与草稿的形状、裁剪后的回复、无模型与空回复错误。
+`test_flutter/ui/composer_polish_test.dart` 钉住工具的各状态与冻结契约：
+`inputEnabled` 为 false 时发送按钮与 Enter 都不会触发 `onSend`，输入框
+为只读。

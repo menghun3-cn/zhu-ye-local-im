@@ -4003,6 +4003,12 @@ abstract class AppLocalizations {
   /// **'Replace'**
   String get aiPolishReplace;
 
+  /// No description provided for @aiPolishDiscarded.
+  ///
+  /// In en, this message translates to:
+  /// **'Polish result discarded — the conversation is no longer showing'**
+  String get aiPolishDiscarded;
+
   /// No description provided for @aiSectionSettings.
   ///
   /// In en, this message translates to:

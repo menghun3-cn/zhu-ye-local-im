@@ -727,6 +727,7 @@
   "aiPolishFailed": "美化失败：{error}",
   "aiPolishPreviewTitle": "美化预览",
   "aiPolishReplace": "替换",
+  "aiPolishDiscarded": "会话已不在前台，美化结果未应用",
 
   "aiSectionSettings": "设置",
   "aiDefaultModel": "默认模型",

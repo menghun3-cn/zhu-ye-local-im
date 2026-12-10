@@ -495,51 +495,75 @@ class _ConversationViewState extends State<ConversationView> {
     if (source.trim().isEmpty) return;
 
     setState(() => _polishing = true);
-    String? polished;
     try {
-      polished = await ai.polishText(source);
-    } on AiNoModelException {
-      toast(l10n.aiPolishNoModel);
-      return;
-    } on AiRequestException catch (error) {
-      toast(l10n.aiPolishFailed(error.message));
-      return;
-    } on Object catch (error) {
-      toast(l10n.aiPolishFailed('$error'));
-      return;
+      final String result;
+      try {
+        result = await ai.polishText(source);
+      } on AiNoModelException {
+        toast(l10n.aiPolishNoModel);
+        return;
+      } on AiRequestException catch (error) {
+        toast(l10n.aiPolishFailed(error.message));
+        return;
+      } on Object catch (error) {
+        toast(l10n.aiPolishFailed('$error'));
+        return;
+      }
+
+      if (!mounted) return;
+      // `mounted` says the view is in the tree, not that it is showing:
+      // the shell keeps every tab alive in an IndexedStack, so a polish
+      // that answers after the user switched away would pop its dialog
+      // over the wrong surface and write into a draft nobody is looking
+      // at. The same pair of checks guards the DropTarget above.
+      if (!Visibility.of(context) ||
+          !(ModalRoute.isCurrentOf(context) ?? true)) {
+        toast(l10n.aiPolishDiscarded);
+        return;
+      }
+
+      bool? replace;
+      try {
+        replace = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(l10n.aiPolishPreviewTitle),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480, maxHeight: 400),
+              child: SingleChildScrollView(child: SelectableText(result)),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: Text(l10n.aiPolishReplace),
+              ),
+            ],
+          ),
+        );
+      } on Object {
+        // A dialog that cannot open leaves the draft exactly as it was.
+        return;
+      }
+      if (replace != true || !mounted) return;
+      // Everything that could have touched the box is frozen while the
+      // polish runs, so the text should still be the snapshot — but a
+      // write that does not match it is dropped rather than allowed to
+      // overwrite something the check above missed.
+      if (_message.text != source) return;
+      _message.value = TextEditingValue(
+        text: result,
+        selection: TextSelection.collapsed(offset: result.length),
+      );
     } finally {
+      // The lock covers the preview too, not just the request: while the
+      // dialog is up the draft is spoken for, and a send released in that
+      // window would clear the box the 替换 is about to fill.
       if (mounted) setState(() => _polishing = false);
     }
-    // Every path that did not produce text returned above, so [polished]
-    // is a String here — the flow analysis says so and the lint insists.
-    if (!mounted) return;
-    final result = polished;
-
-    final replace = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.aiPolishPreviewTitle),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 400),
-          child: SingleChildScrollView(child: SelectableText(result)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(l10n.aiPolishReplace),
-          ),
-        ],
-      ),
-    );
-    if (replace != true || !mounted) return;
-    _message.value = TextEditingValue(
-      text: result,
-      selection: TextSelection.collapsed(offset: result.length),
-    );
   }
 
   /// Stages whatever the clipboard is holding, and says whether it staged
@@ -802,6 +826,7 @@ class _ConversationViewState extends State<ConversationView> {
               enable:
                   canSend &&
                   !_selecting &&
+                  !_polishing &&
                   Visibility.of(context) &&
                   (ModalRoute.isCurrentOf(context) ?? true),
               onDragEntered: (_) => setState(() => _dropping = true),
@@ -980,15 +1005,17 @@ class ConversationComposer extends StatefulWidget {
   ///
   /// Unlike the send tools this is not "a way to send to nobody" — it edits
   /// the box, not the wire — so the caller keeps it live even when the peer
-  /// is unreachable; null only while a polish is already in flight.
+  /// is unreachable; null while a polish is in flight or awaiting its
+  /// preview.
   final VoidCallback? onPolish;
 
-  /// Whether the field accepts edits right now.
+  /// Whether the draft area accepts edits *and* sends right now.
   ///
-  /// False while a polish is in flight: the rewrite that comes back replaces
-  /// the whole draft, and text typed during the wait would be silently
-  /// overwritten by it. Read-only rather than disabled so the draft stays
-  /// readable and copyable while the request runs.
+  /// False while a polish is in flight or its preview is up: the rewrite
+  /// that comes back replaces the whole draft, and a send released in that
+  /// window would clear the box the 替换 is about to fill. Read-only rather
+  /// than disabled so the draft stays readable and copyable while the
+  /// request runs.
   final bool inputEnabled;
 
   /// Called with the face the user chose from the emoticon picker.
@@ -1075,6 +1102,11 @@ class _ConversationComposerState extends State<ConversationComposer> {
   /// field if its key changes — so the focus is re-requested *after* the frame
   /// that the send caused, not before it.
   void _send() {
+    // Frozen while a polish owns the draft: a send would clear the box,
+    // and the 替换 that follows would land the rewrite in a draft the
+    // user never asked for. Every road here — the button, Enter, the
+    // soft keyboard's send key — passes through this one method.
+    if (!widget.inputEnabled) return;
     widget.onSend();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
@@ -1254,7 +1286,8 @@ class _ConversationComposerState extends State<ConversationComposer> {
                         builder: (context, _) => _SendButton(
                           label: l10n.send,
                           onPressed: _send,
-                          enabled: widget.hasSomethingToSend,
+                          enabled:
+                              widget.hasSomethingToSend && widget.inputEnabled,
                         ),
                       ),
                     ],

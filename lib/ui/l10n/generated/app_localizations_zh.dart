@@ -2194,6 +2194,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aiPolishReplace => '替换';
 
   @override
+  String get aiPolishDiscarded => '会话已不在前台，美化结果未应用';
+
+  @override
   String get aiSectionSettings => '设置';
 
   @override

@@ -943,6 +943,7 @@
   },
   "aiPolishPreviewTitle": "Polished draft",
   "aiPolishReplace": "Replace",
+  "aiPolishDiscarded": "Polish result discarded — the conversation is no longer showing",
 
   "aiSectionSettings": "Settings",
   "aiDefaultModel": "Default model",

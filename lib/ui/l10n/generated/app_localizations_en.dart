@@ -2296,6 +2296,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aiPolishReplace => 'Replace';
 
   @override
+  String get aiPolishDiscarded =>
+      'Polish result discarded — the conversation is no longer showing';
+
+  @override
   String get aiSectionSettings => 'Settings';
 
   @override
