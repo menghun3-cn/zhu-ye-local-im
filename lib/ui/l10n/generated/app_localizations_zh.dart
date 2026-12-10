@@ -2172,4 +2172,40 @@ class AppLocalizationsZh extends AppLocalizations {
   String groupAddMemberTooltip(String name) {
     return '将 $name 加入群聊';
   }
+
+  @override
+  String get aiPolishTooltip => 'AI 美化';
+
+  @override
+  String get aiPolishNoRuntime => '本机尚未配置 AI';
+
+  @override
+  String get aiPolishNoModel => '没有可用的 AI 模型';
+
+  @override
+  String aiPolishFailed(String error) {
+    return '美化失败：$error';
+  }
+
+  @override
+  String get aiPolishPreviewTitle => '美化预览';
+
+  @override
+  String get aiPolishReplace => '替换';
+
+  @override
+  String get aiPolishDiscarded => '会话已不在前台，美化结果未应用';
+
+  @override
+  String get aiSectionSettings => '设置';
+
+  @override
+  String get aiDefaultModel => '默认模型';
+
+  @override
+  String get aiDefaultModelAuto => '自动';
+
+  @override
+  String get aiDefaultModelHint =>
+      '应用内 AI 功能（如美化消息草稿）默认使用的模型。「自动」优先使用路由组，其次第一个可用模型。';
 }

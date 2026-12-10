@@ -1,0 +1,8 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record with the project's
+# translation-pairing verifier:
+#   git hash-object 2026-12-10-ai-polish-in-the-composer.md
+#   git hash-object 2026-12-10-ai-polish-in-the-composer.zh.md
+2026-12-10-ai-polish-in-the-composer.md: ddac8b654958eaa9d5e0c9dcf045306653f7b326
+2026-12-10-ai-polish-in-the-composer.zh.md: fe67249e6a37686d4cd297033d9b7cdcc51db0e9

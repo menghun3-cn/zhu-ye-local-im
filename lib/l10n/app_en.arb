@@ -932,5 +932,21 @@
   "groupAddMemberTooltip": "Add {name} to the group",
   "@groupAddMemberTooltip": {
     "placeholders": { "name": { "type": "String" } }
-  }
+  },
+
+  "aiPolishTooltip": "Polish with AI",
+  "aiPolishNoRuntime": "AI is not configured on this Device",
+  "aiPolishNoModel": "No AI model is available",
+  "aiPolishFailed": "Polish failed: {error}",
+  "@aiPolishFailed": {
+    "placeholders": { "error": { "type": "String" } }
+  },
+  "aiPolishPreviewTitle": "Polished draft",
+  "aiPolishReplace": "Replace",
+  "aiPolishDiscarded": "Polish result discarded — the conversation is no longer showing",
+
+  "aiSectionSettings": "Settings",
+  "aiDefaultModel": "Default model",
+  "aiDefaultModelAuto": "Automatic",
+  "aiDefaultModelHint": "The model built-in AI features use, such as polishing a message draft. Automatic prefers a routing group, then the first available model."
 }

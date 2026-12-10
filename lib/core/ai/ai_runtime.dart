@@ -8,6 +8,7 @@ import 'provider.dart';
 import 'provider_store.dart';
 import 'request_log.dart';
 import 'secret_box.dart';
+import 'text_polish.dart';
 import '../history/message_store.dart';
 
 /// The running AI stack: configuration store, router and — when the
@@ -128,6 +129,11 @@ final class AiRuntime {
 
   /// The persisted configuration.
   Future<AiConfig> load() => store.load();
+
+  /// Polishes [source] through the configured AI stack and returns the
+  /// rewritten text. See [polishAiText] for the failure contract.
+  Future<String> polishText(String source) =>
+      polishAiText(router, store, source);
 
   /// Persists [config] and reconciles the gateway with its flag.
   ///

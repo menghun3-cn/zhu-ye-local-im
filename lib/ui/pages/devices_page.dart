@@ -20,6 +20,7 @@ class DevicesPage extends StatelessWidget {
     this.defaultIncomingDirectory,
     this.localAddresses = const [],
     this.onConversationRequested,
+    this.ai,
   });
 
   /// Where a file received from a conversation lands by default.
@@ -39,6 +40,10 @@ class DevicesPage extends StatelessWidget {
   /// Null in a test that only cares about this surface; the card then falls
   /// back to pushing the conversation as a route of its own.
   final void Function(Fingerprint peer)? onConversationRequested;
+
+  /// The AI stack a pushed conversation's composer asks, or null where the
+  /// Device cannot persist one — see [ConversationView.ai].
+  final AiRuntime? ai;
 
   @override
   Widget build(BuildContext context) {
@@ -68,6 +73,7 @@ class DevicesPage extends StatelessWidget {
               peer: peer,
               defaultIncomingDirectory: defaultIncomingDirectory,
               onConversationRequested: onConversationRequested,
+              ai: ai,
             ),
       ],
     );
@@ -210,11 +216,16 @@ class _PeerCard extends StatelessWidget {
     required this.peer,
     required this.defaultIncomingDirectory,
     this.onConversationRequested,
+    this.ai,
   });
 
   final PeerView peer;
   final String? defaultIncomingDirectory;
   final void Function(Fingerprint peer)? onConversationRequested;
+
+  /// The AI stack a pushed conversation's composer asks — see
+  /// [ConversationView.ai].
+  final AiRuntime? ai;
 
   @override
   Widget build(BuildContext context) {
@@ -265,6 +276,7 @@ class _PeerCard extends StatelessWidget {
           builder: (_) => ConversationPage(
             peer: peer.fingerprint,
             defaultIncomingDirectory: defaultIncomingDirectory,
+            ai: ai,
           ),
         ),
       ),

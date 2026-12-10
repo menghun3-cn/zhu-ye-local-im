@@ -109,6 +109,7 @@ class MyPage extends StatefulWidget {
     this.openAboutRequests = 0,
     this.onUpdateBusyChanged,
     this.isVisible = true,
+    this.ai,
   });
 
   /// The platform facts a page needs but the controller does not carry.
@@ -150,6 +151,11 @@ class MyPage extends StatefulWidget {
   /// the route — otherwise the back button would be swallowed on every tab
   /// and a hidden sub-page would eat presses meant for the visible surface.
   final bool isVisible;
+
+  /// The AI stack, handed down to the Devices surface so a conversation
+  /// opened from it gets the same composer tools as one opened in the
+  /// Conversations tab — see [ConversationView.ai].
+  final AiRuntime? ai;
 
   @override
   State<MyPage> createState() => _MyPageState();
@@ -345,6 +351,7 @@ class _MyPageState extends State<MyPage> {
               defaultIncomingDirectory: incoming,
               localAddresses: widget.seams.localAddresses,
               onConversationRequested: (_) {},
+              ai: widget.ai,
             ),
           ),
         ],
