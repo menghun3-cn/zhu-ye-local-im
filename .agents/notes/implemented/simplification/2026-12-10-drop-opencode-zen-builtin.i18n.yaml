@@ -1,0 +1,8 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record with the project's
+# translation-pairing verifier:
+#   git hash-object -- 2026-12-10-drop-opencode-zen-builtin.md
+#   git hash-object -- 2026-12-10-drop-opencode-zen-builtin.zh.md
+2026-12-10-drop-opencode-zen-builtin.md: 7590f0a8c09fb2b54f414fc72771ea83ce97b22a
+2026-12-10-drop-opencode-zen-builtin.zh.md: c8eabc673cda6037b0d66035034daebbbd3c8353

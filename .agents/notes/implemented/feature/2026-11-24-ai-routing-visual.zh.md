@@ -21,24 +21,19 @@ Status: implemented
 
 ## Decision
 
-**两个公共供应商默认启用。** `aiBuiltinProviders`
-（`builtin_providers.dart`）收录 OpenCode Zen 与 Kilo——带共享凭据
-（`public` / `anonymous`）的端点，无需注册。`AiRuntime.open` 把它们
-按 `providers.json` 里的新标记 `AiConfig.builtinsSeeded` 恰好播种一次：
-id 缺失才追加，已存在不动，标记无论如何都翻转。用户删除内置项后
-不会复活；改过端点的用户不会被覆盖。播种的模型列表刻意保持很小——
-两个上游都在轮换免费目录，过期的 id 会在使用时报错，由编辑器的
-「获取模型列表」刷新。播种时不做网络拉取：首启延迟不能取决于外部
-API 的心情。
+**一个公共供应商默认启用。** `aiBuiltinProviders`
+（`builtin_providers.dart`）收录 Kilo——带共享凭据（`anonymous`）的
+公共端点，无需注册。`AiRuntime.open` 把它按 `providers.json` 里的新标记
+`AiConfig.builtinsSeeded` 恰好播种一次：id 缺失才追加，已存在不动，
+标记无论如何都翻转。用户删除内置项后不会复活；改过端点的用户不会被
+覆盖。播种的模型列表刻意保持很小——上游在轮换免费目录，过期的 id
+会在使用时报错，由编辑器的「获取模型列表」刷新。播种时不做网络拉取：
+首启延迟不能取决于外部 API 的心情。
 
 Kilo 端点 `https://api.kilo.ai/api/openrouter/v1`——实测匿名
 `Bearer anonymous` 返回真实补全，模型目录在 `/models` 与
-`/v1/models` 均可访问。Zen 的三条可用路由由需求方提供，并按 codec
-的路径规则核对：`openaiChat`/`openaiResponses` 用
-`https://opencode.ai/zen/v1`，`anthropic` 用 `https://opencode.ai/zen`
-（codec 自己拼 `/v1/messages`）。Zen 的 Gemini 路由**不**播种——
-它讲 Zen 自有的模型路径形状，不是 Gemini codec 发出的
-Google 原生 `/v1beta` 布局。
+`/v1/models` 均可访问。原先与它一起播种的第二个条目 OpenCode Zen
+后来被移除，见[移除笔记](../simplification/2026-12-10-drop-opencode-zen-builtin.zh.md)。
 
 **路由器广播自己的路径。** `AiRouter` 新增
 `Stream<AiRouteEvent> events`——按具体 `provider/model` 成员发出
@@ -136,7 +131,7 @@ provider 卡片加宽到 440px（原 360），标记按固有宽度排布、不�
 失败文本（异常消息或流的 error 帧）。视图维护
 `member → 冷却截止`、`member → 最近致命错误` 与 `member → 原因`
 三张表，按最坏优先
-汇总到 provider 节点上（琥珀色「冷却中 42s · opencode-zen answered
+汇总到 provider 节点上（琥珀色「冷却中 42s · kilo answered
 HTTP 403」、红色「上次请求失败 · …」展示 30 秒——原因与状态同行、
 同样被省略号截断），并从 `AiRouter.coolingDownUntil` 播种页面打开前已在
 途的冷却——被熔断的成员显示为冷却，而不是整张图都像死了。1 秒
@@ -207,9 +202,9 @@ total/completion 时，prompt
 
 ## Consequences
 
-- 全新安装零配置即得两个可用供应商。两者都是免费层公共端点：
-  限流、目录轮换、Zen 当前的匿名 429 都是上游事实，UI 如实呈现
-  （路由页会画出失败的飞行）而不是当 bug 藏起来。
+- 全新安装零配置即得一个可用供应商——免费层公共端点，其限流与
+  目录轮换都是上游事实，UI 如实呈现（路由页会画出失败的飞行）
+  而不是当 bug 藏起来。
 - `providers.json` 新增 `builtinsSeeded`；旧文件读作 `false`，
   下次打开补齐——正确，因为它们早于该特性。
 - `AiProviderKind` 新增 `builtin`；未知 kind 字符串读回仍回退

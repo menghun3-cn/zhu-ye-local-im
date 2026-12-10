@@ -5,8 +5,8 @@ enum AiProviderKind {
   /// A built-in vendor preset whose endpoints can still be overridden.
   preset,
 
-  /// A provider the app seeds on first run (OpenCode Zen, Kilo) — public
-  /// endpoints with a shared credential, enabled out of the box.
+  /// A provider the app seeds on first run (Kilo) — a public endpoint
+  /// with a shared credential, enabled out of the box.
   builtin,
 
   /// An arbitrary OpenAI/Anthropic/Gemini-compatible endpoint the user typed.
@@ -318,11 +318,22 @@ final class AiConfig {
     this.routingGroups = const <AiRoutingGroup>[],
     this.gateway = const AiGatewayConfig(),
     this.builtinsSeeded = false,
+    this.defaultModel,
   });
 
   final List<AiProvider> providers;
   final List<AiRoutingGroup> routingGroups;
   final AiGatewayConfig gateway;
+
+  /// The model reference the app's built-in AI features ask for —
+  /// `provider/model` or `group/<id>`, exactly as the gateway exposes them.
+  ///
+  /// Null or empty means "pick automatically": routing groups first, because
+  /// a group is the configuration's own answer to "which member should
+  /// serve", then the first exposed provider model. A reference that no
+  /// longer resolves falls back the same way rather than failing the
+  /// feature — the setting names a preference, not a contract.
+  final String? defaultModel;
 
   /// Whether the first-run built-in providers were already written. Seeded
   /// once and never again: a user who deletes one keeps it deleted, and a
@@ -358,11 +369,13 @@ final class AiConfig {
     List<AiRoutingGroup>? routingGroups,
     AiGatewayConfig? gateway,
     bool? builtinsSeeded,
+    String? defaultModel,
   }) => AiConfig(
     providers: providers ?? this.providers,
     routingGroups: routingGroups ?? this.routingGroups,
     gateway: gateway ?? this.gateway,
     builtinsSeeded: builtinsSeeded ?? this.builtinsSeeded,
+    defaultModel: defaultModel ?? this.defaultModel,
   );
 
   Map<String, Object?> toJson() => {
@@ -371,6 +384,8 @@ final class AiConfig {
     'routingGroups': [for (final g in routingGroups) g.toJson()],
     'gateway': gateway.toJson(),
     'builtinsSeeded': builtinsSeeded,
+    if (defaultModel != null && defaultModel!.isNotEmpty)
+      'defaultModel': defaultModel,
   };
 
   factory AiConfig.fromJson(Map<String, Object?> json) {
@@ -388,6 +403,10 @@ final class AiConfig {
             : null,
       ),
       builtinsSeeded: json['builtinsSeeded'] as bool? ?? false,
+      defaultModel: switch (json['defaultModel']) {
+        final String model when model.isNotEmpty => model,
+        _ => null,
+      },
     );
   }
 }
