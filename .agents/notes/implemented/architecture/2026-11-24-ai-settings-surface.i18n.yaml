@@ -4,5 +4,5 @@
 # translation-pairing verifier:
 #   git hash-object -- 2026-11-24-ai-settings-surface.md
 #   git hash-object -- 2026-11-24-ai-settings-surface.zh.md
-2026-11-24-ai-settings-surface.md: 9eb75bb7f74a285fd3f767c19b4d240e0507b796
-2026-11-24-ai-settings-surface.zh.md: 6f2854a2e5487116c06672d623381e5fc09b1864
+2026-11-24-ai-settings-surface.md: 0ad9bb7e73f569c2c83600e9ec986a4be9fd121b
+2026-11-24-ai-settings-surface.zh.md: fabc20702f455b94363eee80eb133b5bceff4c43

@@ -22,6 +22,7 @@ export 'ai/protocol/gemini.dart';
 export 'ai/protocol/openai_chat.dart';
 export 'ai/protocol/openai_responses.dart';
 export 'ai/secret_box.dart';
+export 'ai/text_polish.dart';
 export 'clipboard/clipboard_capability.dart';
 export 'clipboard/clipboard_channel.dart';
 export 'clipboard/clipboard_entry.dart';

@@ -350,6 +350,7 @@ class _HomeShellState extends State<HomeShell> {
         requestedPeer: _requestedConversation,
         focusRequest: _conversationArrivals,
         isVisible: _index == _conversationsSurface,
+        ai: widget.ai,
         // Android's layout is the narrow kind — list and conversation are
         // separate screens — so restoring the last conversation there would
         // skip the list the user opened the app to see. Every other platform
@@ -367,6 +368,7 @@ class _HomeShellState extends State<HomeShell> {
         installSession: _installSession,
         openAboutRequests: _aboutRequests,
         onUpdateBusyChanged: _setUpdateLocked,
+        ai: widget.ai,
         // The shell keeps every surface alive in the IndexedStack below, so
         // "this page is on stage" is the only honest answer to whether its
         // PopScope may hold the route's back button.

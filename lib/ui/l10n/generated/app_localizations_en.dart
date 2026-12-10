@@ -2274,4 +2274,37 @@ class AppLocalizationsEn extends AppLocalizations {
   String groupAddMemberTooltip(String name) {
     return 'Add $name to the group';
   }
+
+  @override
+  String get aiPolishTooltip => 'Polish with AI';
+
+  @override
+  String get aiPolishNoRuntime => 'AI is not configured on this Device';
+
+  @override
+  String get aiPolishNoModel => 'No AI model is available';
+
+  @override
+  String aiPolishFailed(String error) {
+    return 'Polish failed: $error';
+  }
+
+  @override
+  String get aiPolishPreviewTitle => 'Polished draft';
+
+  @override
+  String get aiPolishReplace => 'Replace';
+
+  @override
+  String get aiSectionSettings => 'Settings';
+
+  @override
+  String get aiDefaultModel => 'Default model';
+
+  @override
+  String get aiDefaultModelAuto => 'Automatic';
+
+  @override
+  String get aiDefaultModelHint =>
+      'The model built-in AI features use, such as polishing a message draft. Automatic prefers a routing group, then the first available model.';
 }

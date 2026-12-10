@@ -19,6 +19,7 @@ import 'l10n/generated/app_localizations.dart';
 import 'labels.dart';
 import 'pasted_image.dart';
 import 'pickers.dart';
+import 'top_toast.dart';
 import 'transfer_actions.dart';
 import 'wechat/bubble.dart';
 import 'wechat/bubble_paint.dart';
@@ -51,6 +52,7 @@ class ConversationView extends StatefulWidget {
     this.defaultIncomingDirectory,
     this.header,
     this.autoFocusComposer = false,
+    this.ai,
   });
 
   /// The Device this conversation is with, for a direct one.
@@ -83,6 +85,11 @@ class ConversationView extends StatefulWidget {
   /// focus, which is why this is opt-in per arrival rather than always on.
   final bool autoFocusComposer;
 
+  /// The AI stack the composer's polish tool asks, or null on a Device with
+  /// nowhere durable to keep one — the tool stays and says so on a tap,
+  /// because a missing feature should announce itself rather than vanish.
+  final AiRuntime? ai;
+
   @override
   State<ConversationView> createState() => _ConversationViewState();
 }
@@ -105,6 +112,10 @@ class _ConversationViewState extends State<ConversationView> {
   /// the selection collapses, because `onSelectionChanged` fires with null on
   /// exactly that.
   String? _selectedText;
+
+  /// Whether a polish request is in flight — the tool greys out while it
+  /// is, the same way the send greys out on an empty box.
+  bool _polishing = false;
 
   /// Whether the conversation is picking messages to forward.
   ///
@@ -455,6 +466,82 @@ class _ConversationViewState extends State<ConversationView> {
     _stagePaths([chosen]);
   }
 
+  /// Sends the draft through the configured AI for polishing, then asks
+  /// before it replaces what the user typed.
+  ///
+  /// The polish is a *proposal*, not an edit: the model's answer goes to a
+  /// dialog first, and only 替换 writes it into the box — a rewrite that
+  /// landed unasked would be a rewrite the user has to undo by retyping.
+  /// The overlay is taken before the first await for the same reason
+  /// [TopToast.show] documents: the view may be gone by the time the
+  /// request answers.
+  Future<void> _polishDraft() async {
+    // Two taps can land before the rebuild that greys the tool out; the
+    // second request would race its own dialog against the first one's
+    // result, so it is refused here rather than serialised below.
+    if (_polishing) return;
+    final ai = widget.ai;
+    final l10n = AppLocalizations.of(context);
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    void toast(String message) {
+      if (overlay != null) unawaited(TopToast.showIn(overlay, message));
+    }
+
+    if (ai == null) {
+      toast(l10n.aiPolishNoRuntime);
+      return;
+    }
+    final source = _message.text;
+    if (source.trim().isEmpty) return;
+
+    setState(() => _polishing = true);
+    String? polished;
+    try {
+      polished = await ai.polishText(source);
+    } on AiNoModelException {
+      toast(l10n.aiPolishNoModel);
+      return;
+    } on AiRequestException catch (error) {
+      toast(l10n.aiPolishFailed(error.message));
+      return;
+    } on Object catch (error) {
+      toast(l10n.aiPolishFailed('$error'));
+      return;
+    } finally {
+      if (mounted) setState(() => _polishing = false);
+    }
+    // Every path that did not produce text returned above, so [polished]
+    // is a String here — the flow analysis says so and the lint insists.
+    if (!mounted) return;
+    final result = polished;
+
+    final replace = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.aiPolishPreviewTitle),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 400),
+          child: SingleChildScrollView(child: SelectableText(result)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.aiPolishReplace),
+          ),
+        ],
+      ),
+    );
+    if (replace != true || !mounted) return;
+    _message.value = TextEditingValue(
+      text: result,
+      selection: TextSelection.collapsed(offset: result.length),
+    );
+  }
+
   /// Stages whatever the clipboard is holding, and says whether it staged
   /// anything.
   ///
@@ -765,9 +852,17 @@ class _ConversationViewState extends State<ConversationView> {
                             onAttachFolder: canSend && widget.group == null
                                 ? () => unawaited(_pickFolder())
                                 : null,
-                            onEmoji: canSend
+                            // A face writes into the same draft a polish
+                            // would overwrite, so it rests while one runs.
+                            onEmoji: canSend && !_polishing
                                 ? (face) => _insertEmoji(controller, face)
                                 : null,
+                            // The polish tool is not a way to send — it
+                            // rewrites the draft — so it stays live even
+                            // when the peer is gone; only a request in
+                            // flight greys it.
+                            onPolish: _polishing ? null : _polishDraft,
+                            inputEnabled: !_polishing,
                             recentEmojis: controller.recentEmojis,
                             autoFocus: widget.autoFocusComposer,
                           ),
@@ -851,6 +946,8 @@ class ConversationComposer extends StatefulWidget {
     required this.onAttach,
     this.onAttachFolder,
     this.onEmoji,
+    this.onPolish,
+    this.inputEnabled = true,
     this.recentEmojis = const [],
     this.attachments = const [],
     this.onRemoveAttachment,
@@ -878,6 +975,21 @@ class ConversationComposer extends StatefulWidget {
   /// the OS for a folder rather than for files. Null under the same condition
   /// [onAttach] is: there is nobody to send to.
   final VoidCallback? onAttachFolder;
+
+  /// Called to have the draft in [message] rewritten by the configured AI.
+  ///
+  /// Unlike the send tools this is not "a way to send to nobody" — it edits
+  /// the box, not the wire — so the caller keeps it live even when the peer
+  /// is unreachable; null only while a polish is already in flight.
+  final VoidCallback? onPolish;
+
+  /// Whether the field accepts edits right now.
+  ///
+  /// False while a polish is in flight: the rewrite that comes back replaces
+  /// the whole draft, and text typed during the wait would be silently
+  /// overwritten by it. Read-only rather than disabled so the draft stays
+  /// readable and copyable while the request runs.
+  final bool inputEnabled;
 
   /// Called with the face the user chose from the emoticon picker.
   ///
@@ -1072,6 +1184,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
                     hint: l10n.messageHint,
                     onSend: _send,
                     onPaste: widget.onPaste,
+                    inputEnabled: widget.inputEnabled,
                   ),
                 ),
                 // The toolbar row: the tools on the left, the send on the right.
@@ -1113,6 +1226,23 @@ class _ConversationComposerState extends State<ConversationComposer> {
                         tooltip: l10n.menuSendFolder,
                         icon: Icons.folder_shared_outlined,
                         onPressed: widget.onAttachFolder,
+                      ),
+                      SizedBox(width: WeChat.composerIconGap),
+                      // The polish tool listens to the controller itself for
+                      // the same reason the send does: an empty box has
+                      // nothing to rewrite, and the controller's text is the
+                      // only honest answer to "is there anything here".
+                      ListenableBuilder(
+                        listenable: widget.message,
+                        builder: (context, _) => ComposerTool(
+                          tooltip: l10n.aiPolishTooltip,
+                          icon: Icons.auto_awesome_outlined,
+                          onPressed:
+                              widget.onPolish != null &&
+                                  widget.message.text.trim().isNotEmpty
+                              ? widget.onPolish
+                              : null,
+                        ),
                       ),
                       const Spacer(),
                       // The send's colour follows what is in the box, and the
@@ -1176,6 +1306,7 @@ class _ComposerField extends StatelessWidget {
     required this.hint,
     required this.onSend,
     required this.onPaste,
+    required this.inputEnabled,
   });
 
   final TextEditingController controller;
@@ -1183,6 +1314,12 @@ class _ComposerField extends StatelessWidget {
   final String hint;
   final VoidCallback onSend;
   final Future<bool> Function() onPaste;
+
+  /// Whether the field takes edits. Read-only rather than disabled while a
+  /// polish runs, so the draft stays readable — and the shortcut actions
+  /// below check it themselves, because a [TextField] being read-only does
+  /// not stop a claimed chord from writing the controller directly.
+  final bool inputEnabled;
 
   /// Offers the clipboard to the conversation before the field takes it.
   ///
@@ -1305,12 +1442,13 @@ class _ComposerField extends StatelessWidget {
                   ),
                   InsertLineBreakIntent: CallbackAction<InsertLineBreakIntent>(
                     onInvoke: (_) {
-                      _breakLine();
+                      if (inputEnabled) _breakLine();
                       return null;
                     },
                   ),
                   PasteIntoComposerIntent: CallbackAction<PasteIntoComposerIntent>(
                     onInvoke: (_) {
+                      if (!inputEnabled) return null;
                       // The clipboard is read asynchronously but a key handler
                       // has to answer now: claiming the chord is what stops the
                       // field from pasting text underneath us, and the fallback
@@ -1323,6 +1461,10 @@ class _ComposerField extends StatelessWidget {
                 child: TextField(
                   controller: controller,
                   focusNode: focusNode,
+                  // Read-only rather than disabled while a polish runs: the
+                  // draft stays readable and copyable, and this flag is what
+                  // the shortcut actions above check before writing.
+                  readOnly: !inputEnabled,
                   minLines: 1,
                   maxLines: 6,
                   // What a soft keyboard's send key reports, and what a test

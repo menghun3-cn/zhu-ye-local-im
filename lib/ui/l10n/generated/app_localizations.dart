@@ -3966,6 +3966,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add {name} to the group'**
   String groupAddMemberTooltip(String name);
+
+  /// No description provided for @aiPolishTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Polish with AI'**
+  String get aiPolishTooltip;
+
+  /// No description provided for @aiPolishNoRuntime.
+  ///
+  /// In en, this message translates to:
+  /// **'AI is not configured on this Device'**
+  String get aiPolishNoRuntime;
+
+  /// No description provided for @aiPolishNoModel.
+  ///
+  /// In en, this message translates to:
+  /// **'No AI model is available'**
+  String get aiPolishNoModel;
+
+  /// No description provided for @aiPolishFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Polish failed: {error}'**
+  String aiPolishFailed(String error);
+
+  /// No description provided for @aiPolishPreviewTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Polished draft'**
+  String get aiPolishPreviewTitle;
+
+  /// No description provided for @aiPolishReplace.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace'**
+  String get aiPolishReplace;
+
+  /// No description provided for @aiSectionSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings'**
+  String get aiSectionSettings;
+
+  /// No description provided for @aiDefaultModel.
+  ///
+  /// In en, this message translates to:
+  /// **'Default model'**
+  String get aiDefaultModel;
+
+  /// No description provided for @aiDefaultModelAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic'**
+  String get aiDefaultModelAuto;
+
+  /// No description provided for @aiDefaultModelHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The model built-in AI features use, such as polishing a message draft. Automatic prefers a routing group, then the first available model.'**
+  String get aiDefaultModelHint;
 }
 
 class _AppLocalizationsDelegate

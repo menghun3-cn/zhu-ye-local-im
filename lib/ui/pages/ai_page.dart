@@ -58,7 +58,7 @@ class _AiPageState extends State<AiPage> with SingleTickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 4, vsync: this);
+    _tab = TabController(length: 5, vsync: this);
     unawaited(_reload());
   }
 
@@ -120,6 +120,7 @@ class _AiPageState extends State<AiPage> with SingleTickerProviderStateMixin {
               Tab(text: l10n.aiSectionProviders),
               Tab(text: l10n.aiNavGateway),
               Tab(text: l10n.aiSectionGroups),
+              Tab(text: l10n.aiSectionSettings),
             ],
           ),
         ),
@@ -133,6 +134,7 @@ class _AiPageState extends State<AiPage> with SingleTickerProviderStateMixin {
               _providersPane(l10n, config),
               _gatewayPane(l10n, config),
               _groupsPane(l10n, config),
+              _settingsPane(l10n, config),
             ],
           ),
         ),
@@ -262,6 +264,62 @@ class _AiPageState extends State<AiPage> with SingleTickerProviderStateMixin {
                         ),
                     ],
                   ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The settings pane: how the app's own AI features behave — today that
+  /// is only which model they ask. The four tabs above configure the
+  /// upstreams; this one configures the consumer.
+  Widget _settingsPane(AppLocalizations l10n, AiConfig config) {
+    final refs = config.exposedModelRefs();
+    // A stored default that no longer resolves displays as 自动 rather than
+    // as a choice the list cannot show — the feature falls back the same
+    // way, so the field and the behaviour agree.
+    final stored = config.defaultModel;
+    final selected = stored != null && refs.contains(stored) ? stored : '';
+    return ListView(
+      padding: WeChat.pagePadding,
+      children: [
+        SectionHeader(title: l10n.aiSectionSettings),
+        const SizedBox(height: WeChat.sectionGap),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(WeChat.cardPadding),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DropdownButtonFormField<String>(
+                  // Keyed on the resolved selection so a save that lands
+                  // from elsewhere rewrites the field rather than leaving
+                  // the FormField's own state showing a stale choice.
+                  key: ValueKey(selected),
+                  initialValue: selected,
+                  decoration: InputDecoration(
+                    labelText: l10n.aiDefaultModel,
+                    isDense: true,
+                  ),
+                  items: [
+                    DropdownMenuItem(
+                      value: '',
+                      child: Text(l10n.aiDefaultModelAuto),
+                    ),
+                    for (final ref in refs)
+                      DropdownMenuItem(value: ref, child: Text(ref)),
+                  ],
+                  onChanged: (value) => unawaited(
+                    guarded(
+                      context,
+                      () => _save(config.copyWith(defaultModel: value ?? '')),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                HintText(l10n.aiDefaultModelHint),
+              ],
+            ),
           ),
         ),
       ],
