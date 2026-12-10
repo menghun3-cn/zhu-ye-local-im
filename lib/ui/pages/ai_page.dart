@@ -55,6 +55,13 @@ class _AiPageState extends State<AiPage> with SingleTickerProviderStateMixin {
   Object? _failure;
   late final TabController _tab;
 
+  /// The polish prompt draft. It lives on the state rather than in the
+  /// pane's build because a save reloads the config and rebuilds the
+  /// whole page — a controller made in `build` would swallow whatever
+  /// the user was still typing.
+  final TextEditingController _polishPrompt = TextEditingController();
+  bool _polishPromptSeeded = false;
+
   @override
   void initState() {
     super.initState();
@@ -65,6 +72,7 @@ class _AiPageState extends State<AiPage> with SingleTickerProviderStateMixin {
   @override
   void dispose() {
     _tab.dispose();
+    _polishPrompt.dispose();
     super.dispose();
   }
 
@@ -75,6 +83,13 @@ class _AiPageState extends State<AiPage> with SingleTickerProviderStateMixin {
         setState(() {
           _config = config;
           _failure = null;
+          // Seeded once: afterwards the field is the user's draft, and a
+          // reload — this page's own save included — must not overwrite
+          // it mid-edit.
+          if (!_polishPromptSeeded) {
+            _polishPrompt.text = config.polishPrompt ?? '';
+            _polishPromptSeeded = true;
+          }
         });
       }
     } on Object catch (error) {
@@ -318,6 +333,50 @@ class _AiPageState extends State<AiPage> with SingleTickerProviderStateMixin {
                 ),
                 const SizedBox(height: 8),
                 HintText(l10n.aiDefaultModelHint),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: WeChat.sectionGap),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(WeChat.cardPadding),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _polishPrompt,
+                  minLines: 5,
+                  maxLines: 10,
+                  decoration: InputDecoration(
+                    labelText: l10n.aiPolishPromptTitle,
+                    hintText: l10n.aiPolishPromptHint,
+                    alignLabelWithHint: true,
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    FilledButton(
+                      onPressed: () => unawaited(
+                        guarded(
+                          context,
+                          () => _save(
+                            // Whitespace is not a prompt — trimming here
+                            // keeps a stray space from overwriting the
+                            // built-in default with nothing.
+                            config.copyWith(
+                              polishPrompt: _polishPrompt.text.trim(),
+                            ),
+                          ),
+                        ),
+                      ),
+                      child: Text(l10n.save),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),

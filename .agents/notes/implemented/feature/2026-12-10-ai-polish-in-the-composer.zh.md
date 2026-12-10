@@ -17,7 +17,9 @@ AI 栈——供应商、路由组、本地网关——在应用内部没有任�
 composer 工具行在文件夹图标右边新增一个 `ComposerTool`（`auto_awesome`
 图标，与 AI 页签一致）。整个流程由 `ConversationView` 持有：
 `AiRuntime.polishText(source)` 以非流式把草稿发给 `AiRouter.chat`，使用一段
-固定 system prompt，要求模型只输出美化文本；回复先在 `AlertDialog` 里以
+要求模型只输出美化文本的 system prompt——内置的 `aiPolishSystemPrompt`，
+除非 `AiConfig.polishPrompt` 存了自定义提示词（在同一个「设置」页签里编辑）；
+回复先在 `AlertDialog` 里以
 可选中文本展示，只有「替换」才把它写回消息控制器并把光标放到末尾。任何
 失败都是顶部 toast——`AiNoModelException`（没有可用模型）与
 `AiRequestException` 用不同的文案——草稿保持不动。从点击到预览对话框
@@ -61,12 +63,13 @@ toast 宣告缺失的配置。
 
 ## Consequences
 
-- `providers.json` 新增可选 `defaultModel`；缺省或为空即自动，失效值回退
-  而不是让功能失败。
+- `providers.json` 新增可选 `defaultModel` 与 `polishPrompt`；缺省或为空即
+  自动 / 内置默认，失效值回退而不是让功能失败。
 - `AiPage` 变为五个标签；`_settingsPane` 是第一个「消费侧」配置——它
   之前的四个标签配置的都是上游。
-- 美化 prompt 是要求保持原语言的固定文案；它是功能契约，由
-  `test/ai/text_polish_test.dart` 钉住。
+- 内置美化 prompt 要求保持原语言；它是功能的默认契约，由
+  `test/ai/text_polish_test.dart` 钉住。自定义 `polishPrompt` 会整体替换
+  它——「只输出美化文本」的保证此时属于写提示词的人。
 - 应用内聊天与智能回复仍按设计缺席——本笔记只覆盖第一个消费者。
 
 ## Testing

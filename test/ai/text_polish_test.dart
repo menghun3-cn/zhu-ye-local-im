@@ -172,7 +172,26 @@ void main() {
       final messages = body['messages'] as List;
       expect(messages, hasLength(2));
       expect((messages[0] as Map)['role'], 'system');
+      expect((messages[0] as Map)['content'], aiPolishSystemPrompt);
       expect((messages[1] as Map)['content'], '帮我看看这个');
+    });
+
+    test('a configured polish prompt replaces the built-in one', () async {
+      final config = await store.load();
+      await store.save(config.copyWith(polishPrompt: '只输出大写。'));
+      await polishAiText(router, store, 'hi');
+      final body = jsonDecode(transport.sent.single.body!) as Map;
+      final messages = body['messages'] as List;
+      expect((messages[0] as Map)['content'], '只输出大写。');
+    });
+
+    test('an empty configured prompt falls back to the built-in one', () async {
+      final config = await store.load();
+      await store.save(config.copyWith(polishPrompt: ''));
+      await polishAiText(router, store, 'hi');
+      final body = jsonDecode(transport.sent.single.body!) as Map;
+      final messages = body['messages'] as List;
+      expect((messages[0] as Map)['content'], aiPolishSystemPrompt);
     });
 
     test('no exposed model throws before any request leaves', () async {
