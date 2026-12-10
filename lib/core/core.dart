@@ -41,6 +41,8 @@ export 'discovery/peer_registry.dart';
 export 'discovery/tailscale_directory.dart';
 export 'discovery/udp_beacon_transport.dart';
 export 'emoji/emoji.dart';
+export 'group/group_message.dart';
+export 'group/group_record.dart';
 export 'history/conversation_reading.dart';
 export 'history/message_record.dart';
 export 'history/message_store.dart';

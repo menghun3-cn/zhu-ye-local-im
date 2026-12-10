@@ -111,6 +111,11 @@ final class UnsentMessage {
         }
       case PayloadKind.clipboard:
         throw const FormatException('clipboard content is never queued');
+      case PayloadKind.group || PayloadKind.groupCtl:
+        // A group message is never a draft: what could not be delivered is
+        // kept in the group outbox, which stores the envelope rather than a
+        // resumable send.
+        throw const FormatException('group content is never a draft');
     }
     final names = json['names'];
     if (names is! List) {

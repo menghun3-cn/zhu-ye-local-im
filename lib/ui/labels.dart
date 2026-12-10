@@ -26,6 +26,8 @@ IconData iconForKind(PayloadKind kind) => switch (kind) {
   PayloadKind.image => Icons.image_outlined,
   PayloadKind.clipboard => Icons.content_paste,
   PayloadKind.emoji => Icons.emoji_emotions_outlined,
+  PayloadKind.group => Icons.group_outlined,
+  PayloadKind.groupCtl => Icons.admin_panel_settings_outlined,
 };
 
 /// A short name for a Payload's kind.
@@ -35,6 +37,8 @@ String labelForKind(PayloadKind kind, AppLocalizations l10n) => switch (kind) {
   PayloadKind.image => l10n.kindImages,
   PayloadKind.clipboard => l10n.kindClipboard,
   PayloadKind.emoji => l10n.kindEmoji,
+  PayloadKind.group => l10n.kindGroup,
+  PayloadKind.groupCtl => l10n.kindGroupCtl,
 };
 
 /// Where a Transfer has got to, in a word.
@@ -272,6 +276,79 @@ String describeClipboardMode(ClipboardMode mode, AppLocalizations l10n) =>
       ClipboardMode.mirror => l10n.clipboardModeMirrorMeans,
     };
 
+/// What to call [fingerprint] inside a group conversation.
+///
+/// The same name [PeerView.displayName] would give — a Remark first, then the
+/// announced name, then the address — resolved through the peer list, with
+/// the Fingerprint's short form as the floor for a member the list no longer
+/// knows. Used for a message's author, an event's subject and the member
+/// roster, so the three cannot disagree about what a Device is called.
+String describeGroupMember(
+  Fingerprint fingerprint,
+  LocalTransferController controller,
+) {
+  for (final peer in controller.peers) {
+    if (peer.fingerprint == fingerprint) return peer.displayName;
+  }
+  return fingerprint.short();
+}
+
+/// The one line a group management record says in the conversation, or null
+/// when [view] is not a group system message.
+///
+/// A `groupCtl` record's text is either a `sys:` marker the controller wrote
+/// for itself — a queue that overflowed, a send that never landed — or a
+/// [GroupOp] JSON the wire carried. Both decode here rather than in the
+/// bubble, so a malformed record draws nothing rather than raw JSON.
+String? describeGroupSystemMessage(
+  TransferView view,
+  LocalTransferController controller,
+  AppLocalizations l10n,
+) {
+  if (view.group == null || view.kind != PayloadKind.groupCtl) return null;
+  final text = view.text;
+  if (text == null) return null;
+  if (text.startsWith('sys:')) {
+    return switch (text) {
+      'sys:queueFull' => l10n.sysQueueFull,
+      'sys:sendFailed' => l10n.sysSendFailed,
+      _ => null,
+    };
+  }
+  final op = GroupOp.tryDecode(text);
+  if (op == null) return null;
+  return switch (op.event.kind) {
+    GroupEventKind.create => l10n.groupEventCreate,
+    GroupEventKind.rename => l10n.groupEventRename,
+    GroupEventKind.add => l10n.groupEventAdd(
+      _describeEventSubjects(op.event, op.actor, controller),
+    ),
+    GroupEventKind.remove => l10n.groupEventRemove(
+      describeGroupMember(op.event.member ?? op.actor, controller),
+    ),
+    GroupEventKind.dissolve => l10n.groupEventDissolve,
+    GroupEventKind.leave => l10n.groupEventLeave(
+      describeGroupMember(op.event.member ?? op.actor, controller),
+    ),
+  };
+}
+
+/// The names an event's subjects resolve to, joined for a one-line label.
+///
+/// An add of several Devices names them all; anything else names at most
+/// one, with the operation's actor as the fallback the wire always had.
+String _describeEventSubjects(
+  GroupEvent event,
+  Fingerprint actor,
+  LocalTransferController controller,
+) {
+  final subjects = event.subjects;
+  if (subjects.isEmpty) return describeGroupMember(actor, controller);
+  return [
+    for (final subject in subjects) describeGroupMember(subject, controller),
+  ].join(', ');
+}
+
 /// A refusal from the app layer, as a sentence the user reads.
 ///
 /// The reason travels up as an [AppRefusal] rather than as text — see its doc —
@@ -301,6 +378,7 @@ String describeRefusal(
     AppRefusal.filesTooLarge => l10n.refusalFilesTooLarge,
     AppRefusal.fileTooLarge => l10n.refusalFileTooLarge(subject),
     AppRefusal.localFileMissing => l10n.refusalLocalFileMissing(subject),
+    AppRefusal.groupUnavailable => l10n.refusalGroupUnavailable,
   };
 }
 

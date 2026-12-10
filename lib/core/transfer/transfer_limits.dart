@@ -88,12 +88,50 @@ final class TransferLimits {
     return switch (offer.kind) {
       PayloadKind.text ||
       PayloadKind.clipboard ||
-      PayloadKind.emoji => _inlineViolation(offer),
-      // An image is a byte stream like any other: it arrives with a digest per
-      // item and is checked against it, exactly as a file is. The only thing
-      // that differs is how the receiver draws the result.
+      PayloadKind.emoji ||
+      PayloadKind.groupCtl => _inlineViolation(offer),
       PayloadKind.file || PayloadKind.image => _fileViolation(offer),
+      // A group message carries its envelope in `text` plus the same item
+      // shape the inner kind would have had in a direct conversation: one
+      // inline item for text and emoji, digest-checked items for an image or
+      // a file.
+      PayloadKind.group => _groupViolation(offer),
     };
+  }
+
+  /// A group Offer must carry its envelope, and its items must match the
+  /// shape the envelope's inner kind implies.
+  ///
+  /// The envelope itself is not parsed here — limits are about bytes and
+  /// counts, and the controller that reads the envelope is the one that can
+  /// say whether it means anything. What is checked is that there *is* a
+  /// body to read and that the items are a coherent payload for it.
+  String? _groupViolation(OfferMessage offer) {
+    final text = offer.text;
+    if (text == null || text.isEmpty) {
+      return 'a group offer carries no envelope';
+    }
+    final streamed = offer.items.where((item) => item.hasDigest).toList();
+    if (streamed.isEmpty) {
+      // An inline inner kind: exactly one item, sized to the envelope.
+      if (offer.items.length != 1) {
+        return 'a group offer with no streamed items must name exactly one, '
+            'not ${offer.items.length}';
+      }
+      final expected = utf8.encode(text).length;
+      final declared = offer.items.single.size;
+      if (declared != expected) {
+        return 'the envelope is $expected bytes but the item declares '
+            '$declared';
+      }
+      return null;
+    }
+    if (streamed.length != offer.items.length) {
+      return 'a group offer mixes inline and streamed items';
+    }
+    // A streamed inner kind: the envelope rides along, so the file rule's
+    // "no text" clause does not apply — only the digest requirement does.
+    return null;
   }
 
   /// Text and clipboard payloads travel inside the Offer, so their shape is

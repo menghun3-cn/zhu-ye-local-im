@@ -34,7 +34,26 @@ enum PayloadKind {
   clipboard('clipboard'),
 
   /// A single emoji face.
-  emoji('emoji');
+  emoji('emoji'),
+
+  /// A chat message inside a group conversation.
+  ///
+  /// The Transfer's `text` carries a `GroupChatEnvelope` — which group, which
+  /// message, and what the message is — rather than the message itself, and
+  /// the items carry the same byte stream a direct send would. A receiver
+  /// that does not speak groups would still be able to place the bytes, but
+  /// it would render the envelope as if it were the message, which is why the
+  /// kind is only ever sent to a peer whose handshake advertised the
+  /// capability.
+  group('group'),
+
+  /// A group management operation: create, rename, membership change,
+  /// dissolve.
+  ///
+  /// Carries the whole resulting group snapshot as its `text`, so it needs
+  /// no items and travels as an inline payload exactly like a text message.
+  /// Same capability gate as [group].
+  groupCtl('groupCtl');
 
   const PayloadKind(this.wireName);
 
@@ -137,6 +156,7 @@ final class PeerHandshake {
     required this.nonce,
     this.protocolVersion = wireProtocolVersion,
     this.keepAlive = false,
+    this.groups = false,
   });
 
   /// The announcing Device's stable identity.
@@ -165,6 +185,15 @@ final class PeerHandshake {
   /// that reason. The flag is only ever read, never required.
   final bool keepAlive;
 
+  /// Whether this Device speaks group conversations.
+  ///
+  /// Same reasoning as [keepAlive]: a `group` or `groupCtl` Offer is only
+  /// ever sent to a peer that advertised this, because a build that predates
+  /// groups would decode the kind fine — the discriminator is a plain string
+  /// — but would render the envelope as message text. The flag is only ever
+  /// read, never required.
+  final bool groups;
+
   /// The announcing Device's stable identity.
   Fingerprint get fingerprint => device.fingerprint;
 
@@ -186,6 +215,7 @@ final class PeerHandshake {
     'eph': toBase64Url(ephemeralPublicKey),
     'nonce': toBase64Url(nonce),
     'ka': keepAlive,
+    'gc': groups,
   };
 
   static PeerHandshake fromJson(Map<String, Object?> json) => PeerHandshake(
@@ -194,6 +224,7 @@ final class PeerHandshake {
     nonce: fromBase64Url(_string(json, 'nonce')),
     protocolVersion: _int(json, 'pv'),
     keepAlive: json['ka'] == true,
+    groups: json['gc'] == true,
   );
 
   @override
@@ -600,17 +631,40 @@ final class ClipboardMessage extends WireMessage {
 /// stops being an assumption and becomes something the handshake checked.
 ///
 /// It carries nothing. Its authentication tag is the whole payload.
+///
+/// Except the capability flags, which it carries *because* its tag is what
+/// authenticates them: the Hello that announced them crossed the wire
+/// before any key existed, so a flag that only lived there could be flipped
+/// by something sitting in the middle. Repeating them inside the sealed
+/// confirmation ties each claim to the key exchange it arrived with — a
+/// peer whose confirmed flags disagree with its announced ones is a
+/// handshake that was tampered with, and the Session fails rather than
+/// silently degrading.
 final class SessionConfirmMessage extends WireMessage {
-  const SessionConfirmMessage();
+  const SessionConfirmMessage({this.keepAlive, this.groups});
+
+  /// The keep-alive capability the sender actually holds, or null when the
+  /// sender predates carrying it — an old peer's empty confirmation is
+  /// accepted as it always was.
+  final bool? keepAlive;
+
+  /// The groups capability the sender actually holds, or null likewise.
+  final bool? groups;
 
   @override
   String get type => 'confirm';
 
   @override
-  Map<String, Object?> toJson() => const {};
+  Map<String, Object?> toJson() => {
+    if (keepAlive != null) 'ka': keepAlive,
+    if (groups != null) 'gc': groups,
+  };
 
   static SessionConfirmMessage fromJson(Map<String, Object?> json) =>
-      const SessionConfirmMessage();
+      SessionConfirmMessage(
+        keepAlive: json['ka'] is bool ? json['ka'] as bool : null,
+        groups: json['gc'] is bool ? json['gc'] as bool : null,
+      );
 }
 
 /// Carries a Device's Owner public key into a Pairing, signed, along with the
