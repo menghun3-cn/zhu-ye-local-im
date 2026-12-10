@@ -3621,5 +3621,248 @@ void main() {
       },
       timeout: const Timeout(Duration(minutes: 2)),
     );
+
+    test('a mention written under a local remark still notifies', () async {
+      final (alice, bob, carol) = await trio();
+      final record = await alice.controller.createGroup(
+        name: 'Team',
+        members: {bob.fingerprint, carol.fingerprint},
+      );
+      await until(
+        () =>
+            groupOn(bob, record.id) != null &&
+            groupOn(carol, record.id) != null,
+        description: 'the group to reach every member',
+        timeout: const Duration(seconds: 25),
+      );
+
+      // '老王' is a name only Alice knows: it is her local remark for Bob,
+      // not anything Bob announced. The envelope carries the token beside
+      // the fingerprint so receivers verify the words rather than
+      // re-deriving a name they never heard.
+      alice.controller.setPeerRemark(bob.fingerprint, '老王');
+      final mentions = alice.controller.mentionsInGroupText(
+        record.id,
+        '@老王 在吗',
+      );
+      expect(mentions, {bob.fingerprint});
+
+      await alice.controller.sendGroupText(
+        record.id,
+        '@老王 在吗',
+        mentions: mentions,
+      );
+      await until(
+        () => bob.controller.transfers.any(
+          (view) =>
+              view.group == record.id &&
+              view.text == '@老王 在吗' &&
+              view.mentionsMe,
+        ),
+        description: 'Bob to be notified under his remark name',
+        timeout: const Duration(seconds: 25),
+      );
+      await until(
+        () => carol.controller.transfers.any(
+          (view) => view.group == record.id && view.text == '@老王 在吗',
+        ),
+        description: 'Carol to receive the same message',
+        timeout: const Duration(seconds: 25),
+      );
+      final carolView = carol.controller.transfers.singleWhere(
+        (view) => view.group == record.id && view.text == '@老王 在吗',
+      );
+      expect(carolView.mentionsMe, isFalse);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a group and its conversation survive a restart', () async {
+      final kept = MemoryMessageStore();
+      final hub = MemoryBeaconHub();
+      final alice = await startDevice(hub.a, 'Alice');
+      // The profile store is what a restart keeps: the message store alone
+      // would hand the second Device a new identity, and a group record
+      // names its members by fingerprint.
+      final bobStore = MemoryProfileStore();
+      final bob = await startDevice(
+        hub.b,
+        'Bob',
+        store: bobStore,
+        messageStore: kept,
+      );
+      await pairUp(alice, bob);
+      await connect(alice, bob);
+
+      final record = await alice.controller.createGroup(
+        name: 'Team',
+        members: {bob.fingerprint},
+      );
+      await until(
+        () => groupOn(bob, record.id) != null,
+        description: 'the group to reach Bob',
+        timeout: const Duration(seconds: 25),
+      );
+      await alice.controller.sendGroupText(record.id, 'see you at six');
+      await until(
+        () => bob.controller.transfers.any(
+          (view) => view.group == record.id && view.text == 'see you at six',
+        ),
+        description: 'the message to reach Bob',
+        timeout: const Duration(seconds: 25),
+      );
+
+      // The write is debounced, so the store is polled the way the
+      // persistence tests poll it: what matters is that a restart reads
+      // both the record and the message back.
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      StoredConversation? stored;
+      while (DateTime.now().isBefore(deadline)) {
+        stored = await loadConversation(kept);
+        if (stored.groups.any((group) => group.id == record.id) &&
+            stored.messages.any(
+              (message) => message.text == 'see you at six',
+            )) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(
+        stored!.groups.any((group) => group.id == record.id),
+        isTrue,
+        reason: 'the group record was never written out',
+      );
+      expect(
+        stored.messages.any((message) => message.text == 'see you at six'),
+        isTrue,
+        reason: 'the group message was never written out',
+      );
+
+      await bob.controller.close();
+      final restarted = await startDevice(
+        hub.b,
+        'Bob',
+        store: bobStore,
+        messageStore: kept,
+      );
+
+      final group = groupOn(restarted, record.id);
+      expect(
+        group,
+        isNotNull,
+        reason: 'the record did not survive the restart',
+      );
+      expect(group!.name, 'Team');
+      expect(group.memberCount, 2);
+      expect(group.dissolved, isFalse);
+      final restored = restarted.controller.transfers.singleWhere(
+        (view) => view.group == record.id && view.text == 'see you at six',
+      );
+      expect(restored.direction, TransferDirection.incoming);
+      expect(restored.state, TransferState.completed);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a message owed across a sender restart is still delivered', () async {
+      final hub = MemoryBeaconHub();
+      final aliceId = await OwnerIdentity.generate();
+      final carolId = await OwnerIdentity.generate();
+      final secret = randomBytes(PairingSecret.keyBytes);
+      final kept = MemoryMessageStore();
+      LocalProfile profileFor(
+        OwnerIdentity identity,
+        String alias,
+        List<Fingerprint> others,
+      ) => presetProfile(
+        identity: identity,
+        alias: alias,
+        group: OwnerGroup(self: identity.fingerprint, members: others),
+        secret: secret,
+      );
+
+      // Carol is a member of the Owner Group and of the chat group, but no
+      // Device of hers exists yet — everything sent to her waits in Alice's
+      // outbox, on disk, before Alice herself goes away.
+      final aliceStore = await storeFor(
+        profileFor(aliceId, 'Alice', [carolId.fingerprint]),
+      );
+      final alice = await startDevice(
+        hub.a,
+        'Alice',
+        store: aliceStore,
+        messageStore: kept,
+      );
+
+      final record = await alice.controller.createGroup(
+        name: 'Late',
+        members: {carolId.fingerprint},
+      );
+      await alice.controller.sendGroupText(record.id, 'see you later');
+
+      // The owed copies — the create operation and the message — have to be
+      // in the file before the restart, or the test would be asserting
+      // nothing about durability.
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      StoredConversation? stored;
+      while (DateTime.now().isBefore(deadline)) {
+        stored = await loadConversation(kept);
+        if (stored.groupOutbox.isNotEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(
+        stored!.groupOutbox,
+        isNotEmpty,
+        reason: 'nothing was ever queued for the absent member',
+      );
+
+      await alice.controller.close();
+      final aliceAgain = await startDevice(
+        hub.a,
+        'Alice',
+        store: aliceStore,
+        messageStore: kept,
+      );
+
+      // Carol appears only now. The Session is nudged rather than waited
+      // for, the way the late-join test does it: the flush this test is
+      // about fires on the Session, not on Discovery's own sweep.
+      final carol = await startDevice(
+        hub.join(),
+        'Carol',
+        store: await storeFor(
+          profileFor(carolId, 'Carol', [aliceId.fingerprint]),
+        ),
+      );
+      final sessionDeadline = DateTime.now().add(const Duration(seconds: 25));
+      while (!(aliceAgain.controller.sessions.any(
+            (session) => session.peer == carol.fingerprint,
+          ) &&
+          carol.controller.sessions.any(
+            (session) => session.peer == aliceId.fingerprint,
+          ))) {
+        if (DateTime.now().isAfter(sessionDeadline)) {
+          fail('Carol to hold a Session with Alice');
+        }
+        for (final (from, to) in [
+          (aliceAgain.controller, carolId.fingerprint),
+          (carol.controller, aliceId.fingerprint),
+        ]) {
+          try {
+            await from.connect(to);
+          } on Object {
+            // Already open, not diallable yet, or the other dial won.
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+
+      final deliverDeadline = DateTime.now().add(const Duration(seconds: 30));
+      while (!(groupOn(carol, record.id) != null &&
+          carol.controller.transfers.any(
+            (view) => view.group == record.id && view.text == 'see you later',
+          ))) {
+        if (DateTime.now().isAfter(deliverDeadline)) {
+          fail('the queued group state and message to reach Carol');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
   });
 }

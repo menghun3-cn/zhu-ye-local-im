@@ -367,7 +367,10 @@ final class GroupOp {
       final groupId = _requiredString(json, 'g');
       final eventId = _requiredString(json, 'oid');
       final seq = _requiredInt(json, 'seq');
-      if (!_isGroupId(groupId) || !_isMessageId(eventId) || seq < 1) {
+      if (!_isGroupId(groupId) ||
+          !_isMessageId(eventId) ||
+          seq < 1 ||
+          seq > kMaxGroupSeq) {
         return null;
       }
       return GroupOp(

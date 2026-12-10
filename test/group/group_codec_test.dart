@@ -156,6 +156,24 @@ void main() {
         isNull,
       );
     });
+
+    test('refuses a sequence outside the honest range', () {
+      // Zero never starts a sequence, and past kMaxGroupSeq no honest
+      // operation can ever arrive — the controller would reject it on
+      // every path anyway, so the codec refuses it first.
+      for (final seq in [0, -3, kMaxGroupSeq + 1, 1 << 40]) {
+        expect(
+          GroupOp.tryDecode(jsonEncode({...op(seq: seq).toJson()})),
+          isNull,
+          reason: 'seq $seq must not decode',
+        );
+      }
+      expect(
+        GroupOp.tryDecode(jsonEncode({...op(seq: kMaxGroupSeq).toJson()})),
+        isNotNull,
+        reason: 'the bound itself is still a legal sequence',
+      );
+    });
   });
 
   group('GroupChatEnvelope', () {
@@ -390,6 +408,64 @@ void main() {
       );
       expect(GroupPendingMessage.tryDecode('nope'), isNull);
       expect(GroupPendingMessage.tryDecode(null), isNull);
+    });
+
+    test('rejects an attempt count that would never retry', () {
+      // A negative count sits under the retry ceiling forever; one past it
+      // reads as already exhausted. Both are corruption, not state.
+      for (final tries in [-100, -1, 1001]) {
+        expect(
+          GroupPendingMessage.tryDecode({...chat().toJson(), 'tries': tries}),
+          isNull,
+          reason: 'tries $tries must not decode',
+        );
+      }
+      expect(
+        GroupPendingMessage.tryDecode({...chat().toJson(), 'tries': 1000}),
+        isNotNull,
+        reason: 'the ceiling itself is still legal',
+      );
+    });
+
+    test('rejects a timestamp too far in the future to ever expire', () {
+      final future = DateTime.now()
+          .add(const Duration(days: 30))
+          .toIso8601String();
+      expect(
+        GroupPendingMessage.tryDecode({...chat().toJson(), 'ts': future}),
+        isNull,
+      );
+      // A timestamp already past is fine — it simply retries immediately.
+      final past = DateTime.now()
+          .subtract(const Duration(days: 30))
+          .toIso8601String();
+      expect(
+        GroupPendingMessage.tryDecode({...chat().toJson(), 'ts': past}),
+        isNotNull,
+      );
+    });
+
+    test('rejects a nested kind the envelope could never carry', () {
+      for (final inner in ['group', 'groupCtl', 'clipboard']) {
+        expect(
+          GroupPendingMessage.tryDecode({...chat().toJson(), 'ik': inner}),
+          isNull,
+          reason: 'ik $inner must not decode',
+        );
+      }
+    });
+
+    test('clamps a negative byte count rather than trusting it', () {
+      final back = GroupPendingMessage.tryDecode({
+        ...chat().toJson(),
+        'ik': 'file',
+        'z': -5,
+      });
+      // A chat entry has no byte count; the file path is what carries
+      // `z`, and a negative one is read as none rather than failing the
+      // whole outbox file.
+      expect(back, isNotNull);
+      expect(back!.totalBytes, 0);
     });
   });
 }
