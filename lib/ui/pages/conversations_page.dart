@@ -47,6 +47,7 @@ class ConversationsPage extends StatefulWidget {
     this.focusRequest = 0,
     this.isVisible = true,
     this.restoresLastConversation = true,
+    this.ai,
   });
 
   /// Where a file received here lands when the user has not said otherwise.
@@ -88,6 +89,10 @@ class ConversationsPage extends StatefulWidget {
   /// same fallback would skip the list entirely: opening the app would land
   /// inside a conversation nobody asked for. The shell turns this off there.
   final bool restoresLastConversation;
+
+  /// The AI stack the composers' polish tool asks, or null on a Device with
+  /// nowhere durable to keep one — see [ConversationView.ai].
+  final AiRuntime? ai;
 
   @override
   State<ConversationsPage> createState() => _ConversationsPageState();
@@ -489,6 +494,7 @@ class _ConversationsPageState extends State<ConversationsPage> {
         defaultIncomingDirectory: widget.defaultIncomingDirectory,
         autoFocusComposer: autoFocusComposer,
         header: header,
+        ai: widget.ai,
       );
     }
     return ConversationView(
@@ -497,6 +503,7 @@ class _ConversationsPageState extends State<ConversationsPage> {
       defaultIncomingDirectory: widget.defaultIncomingDirectory,
       autoFocusComposer: autoFocusComposer,
       header: header,
+      ai: widget.ai,
     );
   }
 
@@ -1439,6 +1446,14 @@ class _GroupTile extends StatelessWidget {
         entry.group!.memberCount,
         entry.group!.onlineCount,
       );
+    }
+    // A management record's text is operation JSON — `{"v":1,"g":…}` — or a
+    // `sys:` marker, neither of which is a sentence. The same decode the
+    // conversation's system line uses turns it into words here, so the row
+    // says "Alice renamed the group" rather than a wire fragment.
+    if (latest.kind == PayloadKind.groupCtl) {
+      final system = describeGroupSystemMessage(latest, controller, l10n);
+      if (system != null) return system;
     }
     final text = latest.text;
     if (latest.kind == PayloadKind.text &&

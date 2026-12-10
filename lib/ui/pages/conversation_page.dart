@@ -27,6 +27,7 @@ class ConversationPage extends StatelessWidget {
     super.key,
     required this.peer,
     this.defaultIncomingDirectory,
+    this.ai,
   });
 
   /// The Device this conversation is with.
@@ -34,6 +35,10 @@ class ConversationPage extends StatelessWidget {
 
   /// Where a file received here lands when the user has not said otherwise.
   final String? defaultIncomingDirectory;
+
+  /// The AI stack the composer's polish tool asks, or null on a Device with
+  /// nowhere durable to keep one — see [ConversationView.ai].
+  final AiRuntime? ai;
 
   /// What is known about this peer right now, or null once it is unknown.
   PeerView? _peerOf(LocalTransferController controller) {
@@ -95,6 +100,7 @@ class ConversationPage extends StatelessWidget {
       body: ConversationView(
         peer: peer,
         defaultIncomingDirectory: defaultIncomingDirectory,
+        ai: ai,
       ),
     );
   }

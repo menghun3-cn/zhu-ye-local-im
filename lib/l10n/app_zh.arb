@@ -719,5 +719,18 @@
   "groupMemberSelf": "本机",
   "groupMemberRemoveConfirm": "将 {name} 移出群聊？",
   "groupRemoveMemberTooltip": "将 {name} 移出群聊",
-  "groupAddMemberTooltip": "将 {name} 加入群聊"
+  "groupAddMemberTooltip": "将 {name} 加入群聊",
+
+  "aiPolishTooltip": "AI 美化",
+  "aiPolishNoRuntime": "本机尚未配置 AI",
+  "aiPolishNoModel": "没有可用的 AI 模型",
+  "aiPolishFailed": "美化失败：{error}",
+  "aiPolishPreviewTitle": "美化预览",
+  "aiPolishReplace": "替换",
+  "aiPolishDiscarded": "会话已不在前台，美化结果未应用",
+
+  "aiSectionSettings": "设置",
+  "aiDefaultModel": "默认模型",
+  "aiDefaultModelAuto": "自动",
+  "aiDefaultModelHint": "应用内 AI 功能（如美化消息草稿）默认使用的模型。「自动」优先使用路由组，其次第一个可用模型。"
 }

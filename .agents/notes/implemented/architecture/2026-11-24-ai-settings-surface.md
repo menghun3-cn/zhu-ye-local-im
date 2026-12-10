@@ -36,10 +36,12 @@ the flag *to* — and hands it to `HomeShell`, which shows `AiPage` as a
 fourth top-level surface between Transfers and My, only when a runtime
 exists. The AI surface is a destination in its own right, matching the
 screenshot card's rule one level up: a surface that can do nothing is
-absent, not disabled. `AiPage` is a `DefaultTabController` with four
-tabs — routing, providers, gateway, routing groups — over one shared
-`AiConfig`; the routing tab is first because "what is being asked" is
-the question the other three configure.
+absent, not disabled. `AiPage` is a `DefaultTabController` with five
+tabs — routing, providers, gateway, routing groups, settings — over one
+shared `AiConfig`; the routing tab is first because "what is being asked"
+is the question the others configure, and settings is last because it
+configures the consumer rather than the upstreams (see
+[the composer-polish note](../feature/2026-12-10-ai-polish-in-the-composer.md)).
 
 **The page is a view, not a second store.** `AiPage` holds the loaded
 `AiConfig` and re-reads it after every save; edits go through
@@ -104,8 +106,9 @@ Concretely the surface covers:
   index machinery still has to name stays single-sourced.
 - New l10n keys (~45) landed in both ARB files and the generated
   localizations were regenerated and committed, per `l10n.yaml`.
-- Still absent by design: in-app AI chat, message processing, smart replies —
-  the consumers this configuration exists for.
+- The first in-app consumer shipped as the composer's AI polish
+  (`AiRuntime.polishText`, default model on the settings tab); in-app AI
+  chat and smart replies remain absent by design.
 
 ## Alternatives considered
 
@@ -117,7 +120,7 @@ Concretely the surface covers:
   and socket in step.
 - **A separate route/page per concern** (providers page, groups page, gateway
   page). Rejected: four pushed pages for ~45 fields would be navigation
-  without payoff — the shipped shape is four tabs inside one surface, which
+  without payoff — the shipped shape is tabs inside one surface, which
   keeps one back-navigation level and lets the routing view stay mounted.
 - **AI as a card inside My.** Rejected by the requester: the routing
   animation is the feature's front door, and a card two taps deep buries
