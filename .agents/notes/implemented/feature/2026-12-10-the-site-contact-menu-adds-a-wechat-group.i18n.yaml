@@ -1,0 +1,8 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record with the project's
+# translation-pairing verifier:
+#   git hash-object 2026-12-10-the-site-contact-menu-adds-a-wechat-group.md
+#   git hash-object 2026-12-10-the-site-contact-menu-adds-a-wechat-group.zh.md
+2026-12-10-the-site-contact-menu-adds-a-wechat-group.md: ac224972e7f82c17e8504678d067d96054338860
+2026-12-10-the-site-contact-menu-adds-a-wechat-group.zh.md: a16ffe3265cffcd932284b8f8bc163a9df7b28ef

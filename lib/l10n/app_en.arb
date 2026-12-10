@@ -556,7 +556,7 @@
     "placeholders": { "version": { "type": "String" } }
   },
   "myCardFeedback": "Feedback or suggestions",
-  "myCardFeedbackSummary": "Open the QQ group page",
+  "myCardFeedbackSummary": "QQ group",
   "myViewDetails": "View details",
 
   "myCardDevTools": "Developer toolbox",

@@ -1246,7 +1246,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get myCardFeedback => '反馈问题或建议';
 
   @override
-  String get myCardFeedbackSummary => '打开 QQ 交流群页面';
+  String get myCardFeedbackSummary => 'QQ交流群';
 
   @override
   String get myViewDetails => '查看详情';
