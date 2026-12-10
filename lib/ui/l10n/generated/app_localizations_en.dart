@@ -1317,7 +1317,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get myCardFeedback => 'Feedback or suggestions';
 
   @override
-  String get myCardFeedbackSummary => 'Open the QQ group page';
+  String get myCardFeedbackSummary => 'QQ group';
 
   @override
   String get myViewDetails => 'View details';

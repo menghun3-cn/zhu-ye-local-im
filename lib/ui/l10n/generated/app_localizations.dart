@@ -2266,7 +2266,7 @@ abstract class AppLocalizations {
   /// No description provided for @myCardFeedbackSummary.
   ///
   /// In en, this message translates to:
-  /// **'Open the QQ group page'**
+  /// **'QQ group'**
   String get myCardFeedbackSummary;
 
   /// No description provided for @myViewDetails.
