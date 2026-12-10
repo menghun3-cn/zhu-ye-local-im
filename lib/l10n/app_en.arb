@@ -948,5 +948,7 @@
   "aiSectionSettings": "Settings",
   "aiDefaultModel": "Default model",
   "aiDefaultModelAuto": "Automatic",
-  "aiDefaultModelHint": "The model built-in AI features use, such as polishing a message draft. Automatic prefers a routing group, then the first available model."
+  "aiDefaultModelHint": "The model built-in AI features use, such as polishing a message draft. Automatic prefers a routing group, then the first available model.",
+  "aiPolishPromptTitle": "Polish prompt",
+  "aiPolishPromptHint": "System prompt sent with every polish request. Leave empty to use the built-in one."
 }

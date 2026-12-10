@@ -20,8 +20,10 @@ silently is a rewrite the user undoes by retyping?
 A `ComposerTool` (the `auto_awesome` glyph, matching the AI tab) sits in the
 composer's tool row immediately right of the folder tool.
 `ConversationView` owns the whole flow: `AiRuntime.polishText(source)` sends
-the draft through `AiRouter.chat`, non-streamed, under a fixed system prompt
-that demands the polished text and nothing else; the reply is shown in an
+the draft through `AiRouter.chat`, non-streamed, under a system prompt that
+demands the polished text and nothing else — the built-in
+`aiPolishSystemPrompt` unless `AiConfig.polishPrompt` carries a custom one,
+edited on the same 设置 tab; the reply is shown in an
 `AlertDialog` as selectable text, and only 替换 writes it back into the
 message controller with the caret at the end. Every failure is a top toast —
 `AiNoModelException` (nothing exposed) and `AiRequestException` get distinct
@@ -75,12 +77,15 @@ announce the missing configuration as a toast.
 
 ## Consequences
 
-- `providers.json` gains an optional `defaultModel`; absent or empty means
-  automatic, and a stale value falls back rather than failing the feature.
+- `providers.json` gains optional `defaultModel` and `polishPrompt`; absent
+  or empty means automatic / built-in default, and a stale value falls back
+  rather than failing the feature.
 - `AiPage` is five tabs; `_settingsPane` is the first consumer-side
   configuration — the four above it configure the upstreams.
-- The polish prompt is fixed text asking for same-language output; it is
-  the feature's contract, pinned by `test/ai/text_polish_test.dart`.
+- The built-in polish prompt asks for same-language output; it is the
+  feature's default contract, pinned by `test/ai/text_polish_test.dart`.
+  A custom `polishPrompt` replaces it wholesale — the "output only the
+  polished text" guarantee then belongs to whoever wrote the prompt.
 - In-app chat and smart replies remain absent by design — this note covers
   the first consumer only.
 

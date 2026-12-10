@@ -44,11 +44,14 @@ final class AiNoModelException implements Exception {
   String toString() => 'AiNoModelException';
 }
 
-/// The system prompt the polish request carries.
+/// The built-in system prompt — the default [AiConfig.polishPrompt]
+/// falls back to.
 ///
 /// Kept in one place because both the wording and the "output only the
 /// polished text" contract are the feature: a model that answers with
 /// commentary would have its commentary written into the user's draft.
+/// A configured prompt replaces it wholesale — the contract then belongs
+/// to whoever wrote the prompt.
 const String aiPolishSystemPrompt =
     '你是即时通讯消息的润色助手。用户会给你一段待发送的消息草稿，'
     '请输出润色后的版本：更通顺、礼貌、清晰，保持原意、语气和语言'
@@ -72,11 +75,17 @@ Future<String> polishAiText(
   if (ref == null) {
     throw const AiNoModelException();
   }
+  final custom = config.polishPrompt;
   final reply = await router.chat(
     AiChatRequest(
       model: ref,
       messages: [
-        const AiMessage(role: AiRole.system, content: aiPolishSystemPrompt),
+        AiMessage(
+          role: AiRole.system,
+          content: custom != null && custom.trim().isNotEmpty
+              ? custom
+              : aiPolishSystemPrompt,
+        ),
         AiMessage(role: AiRole.user, content: source),
       ],
     ),
