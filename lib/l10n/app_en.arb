@@ -921,6 +921,7 @@
   "mentionedYou": "Mentioned you",
   "groupMembersTitle": "Members",
   "groupMemberSelf": "this Device",
+  "groupMemberCreator": "Owner",
   "groupMemberRemoveConfirm": "Remove {name} from the group?",
   "@groupMemberRemoveConfirm": {
     "placeholders": { "name": { "type": "String" } }

@@ -128,12 +128,16 @@ class GroupConversationMenuButton extends StatelessWidget {
     required this.groupId,
     this.color,
     this.iconSize = 24,
+    this.localAddresses = const [],
   });
 
   /// The group this menu manages.
   final String groupId;
   final Color? color;
   final double iconSize;
+
+  /// This Device's own addresses, shown beside its name in the member list.
+  final List<String> localAddresses;
 
   @override
   Widget build(BuildContext context) {
@@ -208,7 +212,12 @@ class GroupConversationMenuButton extends StatelessWidget {
         return;
       case _GroupAction.manageMembers:
         if (group == null) return;
-        await showGroupMembersDialog(context, controller, group: group);
+        await showGroupMembersDialog(
+          context,
+          controller,
+          group: group,
+          localAddresses: localAddresses,
+        );
         return;
       case _GroupAction.dissolve:
         final confirmed = await showDialog<bool>(

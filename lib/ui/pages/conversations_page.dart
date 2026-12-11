@@ -48,6 +48,7 @@ class ConversationsPage extends StatefulWidget {
     this.isVisible = true,
     this.restoresLastConversation = true,
     this.ai,
+    this.localAddresses = const [],
   });
 
   /// Where a file received here lands when the user has not said otherwise.
@@ -93,6 +94,10 @@ class ConversationsPage extends StatefulWidget {
   /// The AI stack the composers' polish tool asks, or null on a Device with
   /// nowhere durable to keep one — see [ConversationView.ai].
   final AiRuntime? ai;
+
+  /// This Device's own addresses, forwarded to the group member dialog so its
+  /// roster row can show where this Device is reachable.
+  final List<String> localAddresses;
 
   @override
   State<ConversationsPage> createState() => _ConversationsPageState();
@@ -475,6 +480,7 @@ class _ConversationsPageState extends State<ConversationsPage> {
       group: group,
       statusLabel: group.dissolved ? l10n.groupDissolvedBadge : null,
       onBack: onBack,
+      localAddresses: widget.localAddresses,
     );
   }
 
@@ -1665,6 +1671,7 @@ class _PaneHeader extends StatelessWidget {
     this.statusLabel,
     this.onBack,
     this.presence,
+    this.localAddresses = const [],
   });
 
   final String title;
@@ -1689,6 +1696,9 @@ class _PaneHeader extends StatelessWidget {
   /// state say two different things in two different places. Null for a group,
   /// whose members come and go independently.
   final PeerPresence? presence;
+
+  /// This Device's own addresses, forwarded to the group member dialog.
+  final List<String> localAddresses;
 
   @override
   Widget build(BuildContext context) {
@@ -1776,6 +1786,7 @@ class _PaneHeader extends StatelessWidget {
                 groupId: group!.id,
                 color: colors.secondaryText,
                 iconSize: 20,
+                localAddresses: localAddresses,
               ),
           ],
         ),

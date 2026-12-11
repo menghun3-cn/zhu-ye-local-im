@@ -744,6 +744,7 @@ final class GroupView {
     required this.name,
     required this.members,
     required this.onlineCount,
+    required this.creator,
     required this.isCreator,
     required this.dissolved,
   });
@@ -759,6 +760,10 @@ final class GroupView {
 
   /// How many members have a Session open right now, this Device included.
   final int onlineCount;
+
+  /// The member that created the group — the one a member list marks as
+  /// its owner, whatever this Device's own seat in it is.
+  final Fingerprint creator;
 
   /// Whether this Device created the group — and so alone may rename it,
   /// change its membership or dissolve it.
