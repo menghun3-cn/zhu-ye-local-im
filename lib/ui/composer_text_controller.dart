@@ -150,65 +150,34 @@ class ComposerTextController extends TextEditingController {
     }
   }
 
-  /// Removes the first [count] segments of [segments] — the ones a send just
-  /// released — rebuilding the draft from [draft] without them.
+  /// Deletes the first occurrence of [segment] in the draft — what sending a
+  /// text segment does with it afterwards.
   ///
-  /// Called only after checking the text still is [draft]: a draft the user
-  /// touched while the sends ran is left alone rather than rebuilt from a
-  /// stale snapshot, which is the same freeze the polish's 替换 relies on.
-  void removeLeadingSegments(
-    String draft,
-    List<ComposerDraftSegment> segments,
-    int count,
-  ) {
-    if (count <= 0) return;
-    final removed = segments.take(count).toList(growable: false);
-    final kept = segments.skip(count);
-    final buffer = StringBuffer();
-    for (final segment in kept) {
-      buffer.write(draft.substring(segment.start, segment.end));
+  /// The segment's own text is tried first, then its trimmed form, so an edit
+  /// that only touched the edges still finds its segment. A segment the user
+  /// rewrote while the send ran is *not* found and stays: what remains is no
+  /// longer the text that went out, and deleting it would delete their edit.
+  void removeDraftText(String segment) {
+    if (segment.isEmpty) return;
+    final draft = text;
+    var at = draft.indexOf(segment);
+    var length = segment.length;
+    if (at < 0) {
+      final trimmed = segment.trim();
+      if (trimmed.isEmpty || trimmed == segment) return;
+      at = draft.indexOf(trimmed);
+      length = trimmed.length;
+      if (at < 0) return;
     }
-    final cleaned = buffer.toString();
+    final cleaned = draft.replaceRange(at, at + length, '');
 
     int adjust(int offset) {
-      var shift = 0;
-      for (final segment in removed) {
-        if (segment.end <= offset) {
-          shift += segment.end - segment.start;
-        } else if (segment.start < offset) {
-          shift += offset - segment.start;
-        }
+      if (offset <= at) return offset.clamp(0, cleaned.length);
+      if (offset >= at + length) {
+        return (offset - length).clamp(0, cleaned.length);
       }
-      return (offset - shift).clamp(0, cleaned.length);
+      return at.clamp(0, cleaned.length);
     }
-
-    final selection = this.selection;
-    value = TextEditingValue(
-      text: cleaned,
-      selection: selection.isValid
-          ? TextSelection(
-              baseOffset: adjust(selection.baseOffset),
-              extentOffset: adjust(selection.extentOffset),
-              affinity: selection.affinity,
-              isDirectional: selection.isDirectional,
-            )
-          : selection,
-    );
-  }
-
-  /// Deletes the first [length] UTF-16 code units of the draft.
-  ///
-  /// The send path's fallback for a draft that grew at its end while sends
-  /// ran: the segments that already left still lead the text, so exactly that
-  /// prefix goes and whatever was appended stays.
-  void removePrefix(int length) {
-    if (length <= 0) return;
-    final text = this.text;
-    final end = length.clamp(0, text.length);
-    if (end == 0) return;
-    final cleaned = text.substring(end);
-
-    int adjust(int offset) => (offset - end).clamp(0, cleaned.length);
 
     final selection = this.selection;
     value = TextEditingValue(
@@ -233,7 +202,10 @@ class ComposerTextController extends TextEditingController {
   /// Sentinels the registry cannot name (they can only arrive from outside,
   /// since every insertion goes through [insertAttachments]) are stripped
   /// from the text, so the invariant "every sentinel names an attachment"
-  /// holds for whatever reads the draft next.
+  /// holds for whatever reads the draft next. A slot legitimately appears at
+  /// most once — each insertion writes its sentinel a single time — so a
+  /// second occurrence of a live slot can only be foreign text that happens
+  /// to carry the same private-use character, and it is orphaned too.
   void _reconcile() {
     if (_reconciling) return;
     final text = this.text;
@@ -250,11 +222,10 @@ class ComposerTextController extends TextEditingController {
       }
       final slot = composerSentinelSlot(codeUnit);
       if (slot == null) continue;
-      if (attachments.contains(slot)) {
-        referenced.add(slot);
-      } else {
-        orphans.add(i);
+      if (attachments.contains(slot) && referenced.add(slot)) {
+        continue;
       }
+      orphans.add(i);
     }
     for (final attachment in attachments.releaseUnreferenced(referenced)) {
       if (attachment.appOwned && !attachment.consumed) {

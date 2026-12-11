@@ -127,6 +127,14 @@ class _ConversationViewState extends State<ConversationView> {
   /// is, the same way the send greys out on an empty box.
   bool _polishing = false;
 
+  /// Whether a send is walking the draft's segments.
+  ///
+  /// The box keeps taking input while one runs — that is the point of
+  /// removing each segment as it goes — but a second 发送 is refused:
+  /// without the flag a double-click or a held Enter would offer the same
+  /// segment to the peer twice.
+  bool _sending = false;
+
   /// Whether the conversation is picking messages to forward.
   ///
   /// Entered from a message's 多选 line and left by 取消 or by a completed
@@ -235,51 +243,67 @@ class _ConversationViewState extends State<ConversationView> {
   /// A file dropped before a sentence and another dropped after it are two
   /// attachments around one text run, and they leave as three messages in
   /// that order — the draft's own sequence, not "all text, then all files".
-  /// Each segment that goes out is removed from the draft as it succeeds, so
-  /// a send that fails partway leaves exactly what did not leave; everything
-  /// is only cleared once the last segment has gone.
+  /// Each segment leaves the draft the moment it is sent or queued, so the
+  /// box visibly shrinks while a slow send walks it and a failure partway
+  /// leaves exactly what did not leave. Removal is per segment rather than a
+  /// prefix cut because the user may keep typing — or deleting — while the
+  /// sends run, and a segment is found again by what identifies it: a slot
+  /// for an attachment, the text itself for a run.
   void _sendMessage(LocalTransferController controller) {
+    // A second 发送 while the first is still walking segments would offer
+    // the same file to the peer twice, and a folder send makes the window
+    // seconds wide rather than milliseconds.
+    if (_sending) return;
     final draft = _message.text;
     final segments = parseComposerDraft(draft);
     if (segments.isEmpty) return;
+    // Who this send is for, captured once: the widget may be re-pointed at
+    // another conversation mid-send, and the segments still queued behind
+    // the in-flight one belong to the conversation the send started in.
+    final group = widget.group;
+    final peer = widget.peer;
+    _sending = true;
     unawaited(
       guarded(context, () async {
-        var sent = 0;
         try {
           for (final segment in segments) {
             if (segment.isAttachment) {
+              final slot = segment.attachmentSlot!;
               // A sentinel the registry cannot name is an orphan on its way
               // out; there is nothing to send for it, so it counts as gone.
-              final attachment = _message.attachments[segment.attachmentSlot!];
-              if (attachment != null) {
-                await _sendStagedAttachment(controller, attachment);
+              // A consumed attachment is one an earlier send already handed
+              // to a message record — a sentinel still naming it can only be
+              // a foreign duplicate, and it leaves without being offered
+              // again.
+              final attachment = _message.attachments[slot];
+              if (attachment != null && !attachment.consumed) {
+                await _sendStagedAttachment(
+                  controller,
+                  attachment,
+                  group,
+                  peer,
+                );
                 // The message record owns the file from here — sent or
                 // queued — so the draft's release must not take an
                 // app-owned temp file out from under it.
                 attachment.consumed = true;
               }
+              // The sentinel leaves exactly once, found by slot rather than
+              // by where it was when the send began — an edit elsewhere in
+              // the draft cannot strand it, and one that already deleted it
+              // leaves nothing to do.
+              _message.removeAttachmentForSlot(slot);
             } else {
-              final text = draft.substring(segment.start, segment.end).trim();
+              final segmentText = draft.substring(segment.start, segment.end);
+              final text = segmentText.trim();
               if (text.isNotEmpty) {
-                await _sendDraftText(controller, text);
+                await _sendDraftText(controller, text, group, peer);
               }
+              _message.removeDraftText(segmentText);
             }
-            sent++;
           }
         } finally {
-          // Only rewrite the box if nothing touched it while the sends ran —
-          // the same freeze the polish's 替换 relies on. A draft that changed
-          // mid-send is left alone rather than rebuilt from this snapshot,
-          // unless the sent segments still lead it: then exactly that prefix
-          // goes and whatever was added stays.
-          if (_message.text == draft) {
-            _message.removeLeadingSegments(draft, segments, sent);
-          } else if (sent > 0) {
-            final prefixEnd = segments[sent - 1].end;
-            if (_message.text.startsWith(draft.substring(0, prefixEnd))) {
-              _message.removePrefix(prefixEnd);
-            }
-          }
+          _sending = false;
         }
       }),
     );
@@ -287,8 +311,12 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// Sends one text run of the draft — as a group message with its mentions
   /// parsed, or as a direct one that queues when the peer is unreachable.
-  Future<void> _sendDraftText(LocalTransferController controller, String text) {
-    final group = widget.group;
+  Future<void> _sendDraftText(
+    LocalTransferController controller,
+    String text,
+    GroupView? group,
+    Fingerprint? peer,
+  ) {
     if (group != null) {
       return controller.sendGroupText(
         group.id,
@@ -296,11 +324,10 @@ class _ConversationViewState extends State<ConversationView> {
         mentions: controller.mentionsInGroupText(group.id, text),
       );
     }
-    final peer = widget.peer!;
     return _sendOrQueue(
-      () => controller.sendText(text, to: peer),
+      () => controller.sendText(text, to: peer!),
       () => controller.queueUnsentMessage(
-        peer: peer,
+        peer: peer!,
         kind: PayloadKind.text,
         text: text,
       ),
@@ -312,8 +339,9 @@ class _ConversationViewState extends State<ConversationView> {
   Future<void> _sendStagedAttachment(
     LocalTransferController controller,
     StagedAttachment attachment,
+    GroupView? group,
+    Fingerprint? peer,
   ) async {
-    final group = widget.group;
     if (group != null) {
       // A group carries no folders — the fan-out is per file — so one is
       // skipped rather than sent as a giant unnamed file.
@@ -330,20 +358,19 @@ class _ConversationViewState extends State<ConversationView> {
       }
       return;
     }
-    final peer = widget.peer!;
     if (attachment.isFolder) {
-      await controller.sendFolder(Directory(attachment.path), to: peer);
+      await controller.sendFolder(Directory(attachment.path), to: peer!);
       return;
     }
     final file = File(attachment.path);
     await _sendOrQueue(
       () => attachment.isImage
           ? attachment.appOwned
-                ? controller.sendAppOwnedImage(file, to: peer)
-                : controller.sendImage(file, to: peer)
-          : controller.sendFile(file, to: peer),
+                ? controller.sendAppOwnedImage(file, to: peer!)
+                : controller.sendImage(file, to: peer!)
+          : controller.sendFile(file, to: peer!),
       () => controller.queueUnsentMessage(
-        peer: peer,
+        peer: peer!,
         kind: attachment.isImage ? PayloadKind.image : PayloadKind.file,
         file: file,
         appOwned: attachment.appOwned,

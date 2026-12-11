@@ -48,21 +48,32 @@ sentinel always names the attachment it was born with.
 listens to itself: a sentinel the text lost (backspace, Delete, a selection, a
 paste over it) releases its attachment — deleting an app-owned temp file unless
 the send already consumed it; a sentinel the registry cannot name is an
-orphan and is stripped from the text. Text arriving from outside — Ctrl+V text,
-and on mobile the IME's own paste which never passes through `_pasteText` — is
-stripped of object characters first, and `U+FFFC` itself is treated as an orphan
-everywhere, so a sentinel copied out of one draft cannot resolve against
-another's registry.
+orphan and is stripped from the text. A slot legitimately appears at most
+once — each insertion writes its sentinel a single time — so a *second*
+occurrence of a live slot is foreign text that happens to carry the same
+private-use character, and it is orphaned too. Text arriving from outside —
+Ctrl+V text, and on mobile the IME's own paste which never passes through
+`_pasteText` — is stripped of object characters first, and `U+FFFC` itself is
+treated as an orphan everywhere, so a sentinel copied out of one draft cannot
+resolve against another's registry.
 
-**Sending walks the segments.** `_sendMessage` parses the draft and sends each
-segment in order — a trimmed non-blank text run as a message (with group
-mentions parsed per run), each sentinel as its file, picture or folder — so
-file, words, file arrives as three messages in the order they were composed.
-Each segment is removed from the draft as it succeeds, so a send that fails
-partway leaves exactly what did not leave; if the user kept typing while sends
-ran, the sent prefix is still removed when it still leads the text
-(`removePrefix`), and only a draft edited *inside* the sent prefix is left
-whole rather than rebuilt from a stale snapshot.
+**Sending walks the segments, removing each as it goes.** `_sendMessage`
+parses the draft and sends each segment in order — a trimmed non-blank text
+run as a message (with group mentions parsed per run), each sentinel as its
+file, picture or folder — so file, words, file arrives as three messages in
+the order they were composed. Each segment leaves the draft the moment it is
+sent or queued, found again by what identifies it rather than by where it sat
+when the send began: an attachment's sentinel by its slot
+(`removeAttachmentForSlot`), a text run by its own text (`removeDraftText`,
+trimmed fallback). That is what lets the user keep typing — or deleting —
+while a slow send walks the box: an edit elsewhere cannot strand a sent
+segment, and a segment the user already removed has nothing left to remove.
+A text run the user *rewrote* mid-send is the one case that stays: what
+remains is no longer the text that went out, and deleting it would delete
+their edit. `_sending` refuses a second send while one is in flight — a
+folder send makes that window seconds wide — and the conversation the send
+belongs to is captured up front, so a peer switch mid-send cannot redirect
+the segments still queued behind it.
 
 **A sent attachment's file is not the draft's to delete.** `StagedAttachment`
 gains `consumed`: set once its Transfer exists — sent or queued for an
@@ -120,7 +131,8 @@ instead; a future note can revisit it if the need proves real.
   sentinel alphabet, the book's slot lifecycle, draft parsing and object-char
   stripping; `test_flutter/ui/composer_attachment_test.dart` and
   `composer_folder_test.dart` pin the inline rendering, the ×, backspace
-  deletion, draft order and the app-owned-file lifecycle.
+  deletion, draft order, per-segment removal of sent text, foreign-sentinel
+  stripping and the app-owned-file lifecycle.
 - Sent text can no longer contain object characters: they are stripped on the
   way in and reconciled out of anything that arrives anyway. A draft copied to
   the clipboard carries its sentinels as invisible private-use characters —

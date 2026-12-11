@@ -326,5 +326,48 @@ void main() {
         expect(sent.consumed, isTrue);
       },
     );
+
+    test('a sent text run leaves the draft wherever it now sits', () {
+      final message = ComposerTextController(text: 'say hi there');
+      addTearDown(message.dispose);
+
+      // The segment's own span goes, edges and all.
+      message.removeDraftText('say hi ');
+      expect(message.text, 'there');
+
+      // An edit that only touched the edges still finds its segment through
+      // the trimmed form.
+      message.text = 'well hello now';
+      message.removeDraftText(' hello ');
+      expect(message.text, 'wellnow');
+
+      // A run the user rewrote mid-send is no longer what went out — it
+      // stays rather than taking their edit down with it.
+      message.text = 'heXllo';
+      message.removeDraftText('hello');
+      expect(message.text, 'heXllo');
+    });
+
+    test('a second copy of a live sentinel is foreign and stripped', () {
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
+      message.insertAttachments([
+        StagedAttachment(
+          path: 'nowhere.txt',
+          name: 'nowhere.txt',
+          kind: StagedAttachmentKind.file,
+        ),
+      ]);
+      final slot = parseComposerDraft(message.text).single.attachmentSlot!;
+      final sentinel = String.fromCharCode(composerSentinelCodeUnit(slot));
+
+      // A legitimate draft writes each slot once; a second occurrence can
+      // only be text from outside that happens to carry the same
+      // private-use character, so reconciliation keeps the first and
+      // strips the rest.
+      message.text = '$sentinel$sentinel';
+      expect(message.text, sentinel);
+      expect(message.attachments.isNotEmpty, isTrue);
+    });
   });
 }
