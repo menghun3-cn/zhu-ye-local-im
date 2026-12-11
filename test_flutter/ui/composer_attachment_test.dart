@@ -1,8 +1,9 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:local_transfer/core/core.dart';
 import 'package:local_transfer/ui/app.dart';
 import 'package:local_transfer/ui/conversation_view.dart';
 import 'package:local_transfer/ui/l10n/generated/app_localizations.dart';
@@ -10,16 +11,17 @@ import 'package:local_transfer/ui/wechat/theme.dart';
 
 import '../support/ui_harness.dart';
 
-/// The composer's attachment tray, on its own.
+/// The composer's inline attachments.
 ///
-/// The tray draws a staged **picture** as a thumbnail of its own bytes and a
-/// staged **file** as a name chip; these tests pin which is which, so that a
-/// later tweak cannot quietly turn a picture back into `pasted-179….png`.
+/// A staged attachment is not a tray above the field any more — it is a
+/// sentinel *inside* the text, drawn as a chip or a thumbnail right where it
+/// was dropped. These tests pin what the sentinel draws, that its × takes it
+/// back out, and that the keyboard's own delete reaches it the same way.
 void main() {
-  /// Pumps the composer with [attachments] staged.
-  Future<void> pumpTray(
+  /// Pumps the composer over [message].
+  Future<void> pumpComposer(
     WidgetTester tester,
-    List<StagedAttachment> attachments,
+    ComposerTextController message,
   ) {
     return tester.pumpWidget(
       MaterialApp(
@@ -29,13 +31,11 @@ void main() {
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         home: Scaffold(
           body: ConversationComposer(
-            message: TextEditingController(),
+            message: message,
             onSend: () {},
             onPaste: () async => false,
             onAttach: () {},
             onEmoji: (_) {},
-            attachments: attachments,
-            onRemoveAttachment: (_) {},
           ),
         ),
       ),
@@ -44,25 +44,20 @@ void main() {
 
   /// Writes [bytes] to a temp file that goes away when the test does.
   ///
-  /// The tray reads the bytes off disk — a path that does not exist would make
-  /// every test below a test of the error path by accident. The file lives in a
-  /// [tempDirectory], which is deliberately best-effort about the delete: a
-  /// picture the tray has decoded keeps its bytes mapped on Windows until the
-  /// widget tree that drew it is gone, and that outlives this teardown.
+  /// The chip reads the bytes off disk — a path that does not exist would
+  /// make every test below a test of the error path by accident.
   File pngFixture(String name, Uint8List bytes) {
-    final home = tempDirectory('composer-tray-');
+    final home = tempDirectory('composer-inline-');
     final file = File('${home.path}${Platform.pathSeparator}$name');
     file.writeAsBytesSync(bytes);
     return file;
   }
 
-  /// Whether the tray's thumbnail has answered — with pixels or with the
-  /// broken-picture glyph.
-  ///
-  /// Two shapes, because the widget takes two: a decode that succeeds leaves a
-  /// [RawImage] holding an image, and one that fails is handed to `errorBuilder`
-  /// — which *replaces* the [RawImage] with the glyph. Waiting only for the
-  /// first would hang on exactly the case the third test is about.
+  /// Whether the thumbnail has answered — with pixels or with the
+  /// broken-picture glyph. Two shapes, because the widget takes two: a decode
+  /// that succeeds leaves a [RawImage] holding an image, and one that fails is
+  /// handed to `errorBuilder` — which *replaces* the [RawImage] with the
+  /// glyph.
   bool thumbnailAnswered(WidgetTester tester) {
     if (find.byIcon(Icons.broken_image_outlined).evaluate().isNotEmpty) {
       return true;
@@ -75,13 +70,8 @@ void main() {
         tester.widget<RawImage>(raw).image != null;
   }
 
-  /// Waits for the tray's thumbnail to finish decoding — either way.
-  ///
-  /// A widget test's clock is fake and a codec runs on real time, so a decode
-  /// that *would* fail never fails under a plain `pump`, and a fixed sleep can
-  /// only guess at how long the engine needs. A staged *file* draws no image at
-  /// all, so there is nothing to wait for and this returns at once — which is
-  /// the state the chip test pins.
+  /// Waits for the thumbnail's decode to finish — either way. A widget test's
+  /// clock is fake and a codec runs on real time.
   Future<void> letDecodeSettle(WidgetTester tester) async {
     if (find.byType(Image).evaluate().isEmpty) return;
     await pumpUntil(
@@ -91,14 +81,22 @@ void main() {
     );
   }
 
-  group('the composer attachment tray', () {
+  group('the composer’s inline attachments', () {
     testWidgets('a staged picture is a thumbnail of its own bytes', (
       tester,
     ) async {
-      final png = pngFixture('tray-thumb-shot.png', onePixelPng);
-      await pumpTray(tester, [
-        StagedAttachment(path: png.path, name: 'shot.png', isImage: true),
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
+      final png = pngFixture('inline-shot.png', onePixelPng);
+      message.insertAttachments([
+        StagedAttachment(
+          path: png.path,
+          name: 'shot.png',
+          kind: StagedAttachmentKind.image,
+        ),
       ]);
+      await pumpComposer(tester, message);
+      await tester.pump();
       await letDecodeSettle(tester);
 
       expect(
@@ -109,8 +107,6 @@ void main() {
       expect(
         find.byWidgetPredicate(
           (w) => w is Image && w.image is ResizeImage,
-          // Decoded at the size it is drawn, so five staged screenshots are
-          // five small decodes, not five full-size ones in the image cache.
           description: 'the thumbnail image',
         ),
         findsOneWidget,
@@ -123,7 +119,7 @@ void main() {
       expect(
         find.byTooltip(l10n.removeAttachment),
         findsOneWidget,
-        reason: 'the badge on the corner is the same remove affordance',
+        reason: 'the badge on the corner is the remove affordance',
       );
       expect(
         find.byIcon(Icons.broken_image_outlined),
@@ -132,16 +128,25 @@ void main() {
       );
     });
 
-    testWidgets('a staged file is still a name chip', (tester) async {
-      // A file has no preview to show, so its name is what it is previewed
-      // by — the chip stays, and no image is resolved for it.
-      final file = pngFixture('tray-chip-notes.txt', Uint8List.fromList([1]));
-      await pumpTray(tester, [
-        StagedAttachment(path: file.path, name: 'notes.txt', isImage: false),
+    testWidgets('a staged file is a chip of icon, name and size', (
+      tester,
+    ) async {
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
+      final file = pngFixture('inline-notes.txt', Uint8List.fromList([1]));
+      message.insertAttachments([
+        StagedAttachment(
+          path: file.path,
+          name: 'notes.txt',
+          kind: StagedAttachmentKind.file,
+          sizeBytes: 1024,
+        ),
       ]);
-      await letDecodeSettle(tester);
+      await pumpComposer(tester, message);
+      await tester.pump();
 
       expect(find.text('notes.txt'), findsOneWidget);
+      expect(find.text('1.0 KiB'), findsOneWidget);
       expect(
         find.byWidgetPredicate((w) => w is Image),
         findsNothing,
@@ -153,13 +158,21 @@ void main() {
     testWidgets('a picture whose bytes cannot be decoded keeps its badge', (
       tester,
     ) async {
-      // Extension says PNG, bytes say otherwise — the tray shows the broken
-      // glyph on the grey, and the × stays because taking a bad staging back
-      // out must not depend on whether the picture ever rendered.
-      final bad = pngFixture('tray-broken.png', Uint8List.fromList([1, 2, 3]));
-      await pumpTray(tester, [
-        StagedAttachment(path: bad.path, name: 'broken.png', isImage: true),
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
+      final bad = pngFixture(
+        'inline-broken.png',
+        Uint8List.fromList([1, 2, 3]),
+      );
+      message.insertAttachments([
+        StagedAttachment(
+          path: bad.path,
+          name: 'broken.png',
+          kind: StagedAttachmentKind.image,
+        ),
       ]);
+      await pumpComposer(tester, message);
+      await tester.pump();
       await letDecodeSettle(tester);
 
       expect(find.byIcon(Icons.broken_image_outlined), findsOneWidget);
@@ -170,5 +183,148 @@ void main() {
         reason: 'the name is still on the tooltip when the pixels are not',
       );
     });
+
+    testWidgets('the × takes the attachment back out of the draft', (
+      tester,
+    ) async {
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
+      final file = pngFixture('inline-gone.txt', Uint8List.fromList([1]));
+      message.insertAttachments([
+        StagedAttachment(
+          path: file.path,
+          name: 'gone.txt',
+          kind: StagedAttachmentKind.file,
+        ),
+      ]);
+      await pumpComposer(tester, message);
+      await tester.pump();
+      expect(find.text('gone.txt'), findsOneWidget);
+
+      await tester.tap(find.byTooltip(l10n.removeAttachment));
+      await tester.pump();
+
+      expect(find.text('gone.txt'), findsNothing);
+      expect(
+        message.attachments.isEmpty,
+        isTrue,
+        reason: 'the sentinel leaving the text released the attachment',
+      );
+      expect(message.hasDraftContent, isFalse);
+    });
+
+    testWidgets('backspace over the sentinel deletes the attachment too', (
+      tester,
+    ) async {
+      final message = ComposerTextController(text: 'ab');
+      addTearDown(message.dispose);
+      final file = pngFixture('inline-bs.txt', Uint8List.fromList([1]));
+      // Caret between the letters, then a file dropped there: "a<sentinel>b".
+      message.selection = const TextSelection.collapsed(offset: 1);
+      message.insertAttachments([
+        StagedAttachment(
+          path: file.path,
+          name: 'bs.txt',
+          kind: StagedAttachmentKind.file,
+        ),
+      ]);
+      await pumpComposer(tester, message);
+      await tester.pump();
+      expect(find.text('bs.txt'), findsOneWidget);
+
+      // Caret right after the sentinel, then backspace — the same delete the
+      // × performs, reached by keyboard. The field has to hold focus for a
+      // key event to reach it.
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      message.selection = const TextSelection.collapsed(offset: 2);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pump();
+
+      expect(find.text('bs.txt'), findsNothing);
+      expect(message.attachments.isEmpty, isTrue);
+      expect(message.text, 'ab');
+    });
+
+    testWidgets('attachments and words interleave in the draft order', (
+      tester,
+    ) async {
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
+      final one = pngFixture('inline-one.txt', Uint8List.fromList([1]));
+      final two = pngFixture('inline-two.txt', Uint8List.fromList([2]));
+      message.insertAttachments([
+        StagedAttachment(
+          path: one.path,
+          name: 'one.txt',
+          kind: StagedAttachmentKind.file,
+        ),
+      ]);
+      message.insertTextAtCaret(' between ');
+      message.insertAttachments([
+        StagedAttachment(
+          path: two.path,
+          name: 'two.txt',
+          kind: StagedAttachmentKind.file,
+        ),
+      ]);
+      await pumpComposer(tester, message);
+      await tester.pump();
+
+      // file + words + file, in the order they were composed — the parse the
+      // send walks.
+      final segments = parseComposerDraft(message.text);
+      expect(segments.map((s) => s.isAttachment), [true, false, true]);
+      expect(message.attachments[segments[0].attachmentSlot!]!.name, 'one.txt');
+      expect(message.attachments[segments[2].attachmentSlot!]!.name, 'two.txt');
+      expect(find.text('one.txt'), findsOneWidget);
+      expect(find.text('two.txt'), findsOneWidget);
+    });
+
+    test(
+      'an app-owned temp file dies with the draft, not with a sent copy',
+      () {
+        final dir = tempDirectory('composer-owned-');
+        final owned = File('${dir.path}${Platform.pathSeparator}owned.png');
+        owned.writeAsBytesSync(onePixelPng);
+        final message = ComposerTextController();
+        addTearDown(message.dispose);
+
+        StagedAttachment stage() {
+          final attachment = StagedAttachment(
+            path: owned.path,
+            name: 'owned.png',
+            kind: StagedAttachmentKind.image,
+            appOwned: true,
+          );
+          message.insertAttachments([attachment]);
+          return attachment;
+        }
+
+        int slotOf() => parseComposerDraft(message.text).single.attachmentSlot!;
+
+        // Taken back out before it ever left: the draft owned the temp file,
+        // so the file goes with it.
+        stage();
+        message.removeAttachmentForSlot(slotOf());
+        expect(
+          owned.existsSync(),
+          isFalse,
+          reason: 'an unstaged app-owned paste deletes its temp file',
+        );
+
+        // Handed to a message — sent or queued — the record owns the file from
+        // then on, and the draft's release must leave it alone.
+        owned.writeAsBytesSync(onePixelPng);
+        final sent = stage()..consumed = true;
+        message.removeAttachmentForSlot(slotOf());
+        expect(
+          owned.existsSync(),
+          isTrue,
+          reason: 'a consumed attachment’s file belongs to its message now',
+        );
+        expect(sent.consumed, isTrue);
+      },
+    );
   });
 }

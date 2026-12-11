@@ -27,7 +27,7 @@ void main() {
     WidgetTester tester,
     List<String> sent,
   ) async {
-    final message = TextEditingController();
+    final message = ComposerTextController();
     await tester.pumpWidget(
       MaterialApp(
         theme: WeChat.theme(WeChatColors.light),

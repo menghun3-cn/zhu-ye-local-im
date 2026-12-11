@@ -17,28 +17,32 @@ the composer, three immediate sends. Requested as "选择文件、选择图片�
 
 ## Decision
 
-**The composer holds a draft.** `_ConversationViewState` gains
-`List<StagedAttachment> _staged` — a path, the name to show, and whether the far
-side will draw it as a picture — and all three ways in now **stage**:
-`_pickFiles`, `_pickImage` and `_pasteIntoComposer` each end in `_stagePaths`,
-which classifies the paths and appends them in the order they were chosen.
+**The composer holds a draft.** Staging used to be a `List<StagedAttachment>
+_staged` beside the field; since
+[attachments sit inside the composer text](2026-12-11-attachments-sit-inside-the-composer-text.md)
+the draft *is* the text — each staged attachment is a sentinel character in it,
+registered in `ComposerAttachmentBook` with its path, name, kind and size — and
+all three ways in still **stage**: `_pickFiles`, `_pickFolder` and
+`_pasteIntoComposer` each end in `_stagePaths`, which classifies the paths and
+inserts them at the caret in the order they were chosen.
 
-**发送 is what releases it.** `_sendMessage` sends the text that was typed and
-then every staged file, one message each, exactly as a picked file was always
-sent; images go as images so they draw. The box and the tray are cleared **only
-after the whole send has succeeded**, so a send that fails leaves the draft
-where it was and the user can try again rather than choosing the files over
-again. An empty box with an empty tray sends nothing at all.
+**发送 is what releases it.** `_sendMessage` parses the draft into ordered
+segments and sends each in turn — text runs as messages, sentinels as their
+file, picture or folder, one message each, in the order they were composed
+rather than "all text, then all files". Each segment leaves the draft as it
+succeeds, so a send that fails partway keeps exactly what did not go out, and a
+peer that is unreachable queues the segment as an unsent message exactly as
+before.
 
-**What is staged is visible, and can be taken back.** `_AttachmentTray` draws a
-`Wrap` of chips above the field: the kind's icon, the file's name bounded to 180
-pixels and given a tooltip, and a remove `IconButton`. A `Wrap` rather than a row
-or a bottom sheet — two files fit on one line, sixteen do not, and a composer
-that silently hid the eleventh would send something the user could not see. The
-remove control is a real `IconButton` so it keeps its focus ring, its keyboard
-activation and its semantic label; a hand-rolled tappable glyph loses all three.
+**What is staged is visible, and can be taken back.** Each sentinel draws where
+it sits: a file or folder is an icon-name-size chip, a picture a thumbnail —
+see [a staged picture is previewed by itself](2026-10-10-a-staged-picture-is-previewed-by-itself.md)
+for that half. The chip's × is a real `IconButton` keeping its focus ring,
+keyboard activation and semantic label, and backspace over the sentinel deletes
+the attachment the same way — the tray's positional-index removal is gone with
+the tray.
 
-**`classifyPaths` is the primitive every road in shares.** The tray has to show
+**`classifyPaths` is the primitive every road in shares.** The draft has to keep
 the files in the order they were chosen, which the old two-list
 `({images, files})` split threw away. One existence check and one
 `looksLikeImage` call live in `classifyPaths`; the `classifyDrop` grouping
@@ -82,19 +86,19 @@ pastes, moving the click target under the pointer.
 
 ## Consequences
 
-**The tray grows the composer.** With many files the box wraps onto more lines
-and the history shrinks. Bounded by what a person stages by hand, and the
-alternative — scrolling or paging the tray — is more machinery than the case
-deserves.
+**The draft grows the composer.** With many files the text lines wrap and the
+history shrinks — `maxLines: 6` scrolls the field rather than pushing the
+history, which is the bound the tray's "never hide the eleventh file" argument
+wanted anyway.
 
 **A file deleted between staging and sending fails at send.** The engine opens
 the path when the offer is built, so a path that has gone away surfaces as the
-guarded error the composer already reports. The staged item stays in the tray,
+guarded error the composer already reports. The staged item stays in the draft,
 which is the useful half: the user can see which one it was.
 
 **A draft belongs to one conversation.** The shell keys `ConversationView` by
 peer, so switching conversations already rebuilds the state;
-`didUpdateWidget` clears the tray anyway, so "a draft never crosses into
+`didUpdateWidget` clears the draft anyway, so "a draft never crosses into
 somebody else's conversation" is a property of the widget rather than of how its
 callers happen to key it.
 
@@ -104,20 +108,20 @@ makes the same Ctrl+V able to be followed by a sentence, but it is a change in
 what the chord *achieves*, and it is the part most likely to read as a
 regression to somebody who had learned the old one.
 
-**The composer's callers must pass the tray through.** `ConversationComposer`
-gained `attachments` and `onRemoveAttachment`; they default to an empty list and
-null, so a caller that does not want a tray (a test, a future surface) does not
-have to know about one.
+**The composer's callers pass the draft through.** `ConversationComposer` takes
+the `ComposerTextController` that owns the draft — the `attachments` and
+`onRemoveAttachment` parameters the tray needed are gone, because what is
+staged is part of the text, not a list beside it.
 
 ## Testing
 
-`test_flutter/ui/pages_test.dart` gains a "choosing a file for the composer"
-group: a picked file appears in the tray and **no Transfer exists** until 发送 is
+`test_flutter/ui/pages_test.dart`'s "choosing a file for the composer" group: a
+picked file appears in the composer and **no Transfer exists** until 发送 is
 pressed; a picked image travels as `PayloadKind.image` when it goes; and a
-staged file can be taken back out, after which 发送 sends nothing. The two paste
-tests now assert the same two steps — the file appears in the composer with
-`controller.transfers` still empty, then 发送 produces the message — so the
-paste path and the picker path are held to one rule.
+staged file can be taken back out, after which 发送 sends nothing.
+`test_flutter/ui/composer_attachment_test.dart` pins the inline half — the chip
+and thumbnail draw where the sentinel sits, × and backspace both delete, and
+attachments and words keep their composed order.
 
 `test_flutter/e2e/two_window_e2e_test.dart`'s end-to-end file transfer now taps
 发送 between choosing the file and the offer reaching the other window, which is

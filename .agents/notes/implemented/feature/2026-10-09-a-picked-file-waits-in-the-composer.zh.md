@@ -13,23 +13,25 @@ Status: implemented
 
 ## Decision
 
-**输入框持有草稿。** `_ConversationViewState` 增加 `List<StagedAttachment> _staged`
-—— 路径、要显示的名字、以及对面会不会把它画成图片 —— 三条路现在都改成**暂存**：
-`_pickFiles`、`_pickImage` 和 `_pasteIntoComposer` 都以 `_stagePaths` 收尾，
-按选择顺序分类并追加。
+**输入框持有草稿。** 暂存曾经是字段旁边的 `List<StagedAttachment> _staged`；
+自[附件住在输入框的文字里](2026-12-11-attachments-sit-inside-the-composer-text.md)
+之后，草稿*就是*文字 —— 每个已暂存的附件是文字里一个哨兵字符，登记在
+`ComposerAttachmentBook` 里，带路径、名字、类型和大小 —— 三条路仍然都**暂存**：
+`_pickFiles`、`_pickFolder` 和 `_pasteIntoComposer` 都以 `_stagePaths` 收尾，
+按选择顺序分类并插入到光标处。
 
-**发送才是放行的动作。** `_sendMessage` 先发输入框里的文字，再逐个发已暂存的文件，
-一个文件一条消息 —— 和以前「选中的文件」一样；图片按图片发，这样对面会画出来。
-输入框和托盘**只在整次发送成功之后**才清空，所以发送失败时草稿还在原处，用户可以重试，
-不必重新选一遍文件。输入框空、托盘也空时，什么都不发。
+**发送才是放行的动作。** `_sendMessage` 把草稿解析成有序的段并逐段发送 ——
+文字段发消息，哨兵按它的文件、图片或文件夹各发一条，按组合顺序而不是
+「所有文字，然后所有文件」。每个段在发送成功后立刻离开草稿，所以中途失败时
+留下的恰好是没发出去的；对端够不着时，该段照旧排队成未发送消息。
 
-**暂存的东西看得见，也拿得回来。** `_AttachmentTray` 在输入框上方画一排 `Wrap` 小片：
-该类型的图标、名字（限宽 180 像素并带 tooltip）、以及一个移除的 `IconButton`。用 `Wrap`
-而不是单行或底部抽屉 —— 两个文件一行放得下，十六个放不下，而一个**悄悄藏起第十一个**
-的输入框会发出用户看不见的东西。移除控件是真正的 `IconButton`，因此保住了焦点环、键盘
-激活和语义标签；手搓一个可点的字形会把这三种一起丢掉。
+**暂存的东西看得见，也拿得回来。** 每个哨兵画在它所在的位置：文件或文件夹是
+「图标 + 名字 + 大小」的小片，图片是缩略图 —— 图片那一半见
+[已暂存的图片按它自己预览](2026-10-10-a-staged-picture-is-previewed-by-itself.md)。
+chip 上的 × 是真正的 `IconButton`，保住焦点环、键盘激活和语义标签；退格删掉
+哨兵也走同一条路 —— 托盘按位置删的那套随托盘一起没了。
 
-**`classifyPaths` 是所有进路共用的原语。** 托盘必须按用户选择的顺序显示文件，
+**`classifyPaths` 是所有进路共用的原语。** 草稿必须按用户选择的顺序保住文件，
 而旧的 `({images, files})` 二分法把这个顺序扔掉了。存在性检查和 `looksLikeImage`
 各只有一处，在 `classifyPaths` 里；建在它之上的 `classifyDrop` 分组已经删掉 ——
 拖放路径和其它一切一样经由 `classifyPaths` 分类
@@ -62,32 +64,33 @@ Status: implemented
 
 ## Consequences
 
-**托盘会让输入框变高。** 文件多时输入框换行、会话区变矮。上限取决于一个人手动会暂存多
-少；另一个选择 —— 让托盘滚动或分页 —— 比这件事本身需要的机器多得多。
+**草稿会让输入框变高。** 文件多时文字行换行、会话区变矮 —— `maxLines: 6`
+之后字段自己滚动，而不是把历史区往上挤，这正是托盘「绝不藏起第十一个文件」
+那条论证想要的界。
 
 **在暂存和发送之间被删掉的文件会在发送时失败。** 引擎在构造 offer 时才打开路径，所以
-消失的路径会变成输入框本来就会报的那个 guarded 错误。暂存项留在托盘里，而这正是有用的
+消失的路径会变成输入框本来就会报的那个 guarded 错误。暂存项留在草稿里，而这正是有用的
 那一半：用户能看出是哪一个。
 
 **草稿属于某一个会话。** 外壳按 peer 给 `ConversationView` 加 key，所以切换会话本来就
-会重建 state；`didUpdateWidget` 仍然会清空托盘，于是「草稿不会跨进别人的会话」是这个
+会重建 state；`didUpdateWidget` 仍然会清空草稿，于是「草稿不会跨进别人的会话」是这个
 widget 的性质，而不是它的调用方碰巧怎么加 key 的性质。
 
 **粘贴一个文件从一个动作变成两个。** Ctrl+V 把它放进框里，然后还要点发送。这正是要求的
 行为，也正是它让同一次 Ctrl+V 之后还能补一句话；但它改变了这个组合键**达成**的事，对已
 经学会旧行为的人来说，这一条最容易被读成退化。
 
-**调用方要把托盘传下去。** `ConversationComposer` 新增 `attachments` 与
-`onRemoveAttachment`；分别默认空列表与 null，所以不需要托盘的调用方（测试、将来的其它
-界面）不必知道有托盘这回事。
+**调用方把草稿传下去。** `ConversationComposer` 接收拥有草稿的
+`ComposerTextController` —— 托盘需要的 `attachments` 与 `onRemoveAttachment`
+参数没了，因为已暂存的东西是文字的一部分，不是旁边的列表。
 
 ## Testing
 
-`test_flutter/ui/pages_test.dart` 新增「choosing a file for the composer」一组：选中的
-文件出现在托盘里，并且在按下发送之前**不存在任何 Transfer**；选中的图片发出去时按
-`PayloadKind.image` 走；暂存的文件可以被移除，移除之后发送什么都不发。两条粘贴测试现
-在断言同样的两步 —— 文件出现在输入框里且 `controller.transfers` 仍为空，之后发送才产出
-消息 —— 于是粘贴路径和选择器路径被同一条规则约束。
+`test_flutter/ui/pages_test.dart` 的「choosing a file for the composer」一组：
+选中的文件出现在输入框里，并且在按下发送之前**不存在任何 Transfer**；选中的图片
+发出去时按 `PayloadKind.image` 走；暂存的文件可以被移除，移除之后发送什么都不发。
+`test_flutter/ui/composer_attachment_test.dart` 钉住内联的那一半 —— 芯片和缩略图
+画在哨兵所在的位置，× 和退格都能删，附件与文字保持组合顺序。
 
 `test_flutter/e2e/two_window_e2e_test.dart` 的端到端文件传输，现在在「选好文件」和
 「offer 到达另一个窗口」之间多了一次点击发送 —— 那正是人会做的事；那一次点击之后的部分
