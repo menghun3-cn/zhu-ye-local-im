@@ -357,6 +357,7 @@ class _HomeShellState extends State<HomeShell> {
         // keeps the pre-selection beside the list.
         restoresLastConversation:
             widget.seams.platform != DevicePlatform.android,
+        localAddresses: widget.seams.localAddresses,
       ),
       TransfersPage(defaultIncomingDirectory: incoming),
       // The AI surface exists only where the stack can persist: a Device with

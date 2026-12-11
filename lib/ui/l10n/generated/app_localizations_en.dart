@@ -2261,6 +2261,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get groupMemberSelf => 'this Device';
 
   @override
+  String get groupMemberCreator => 'Owner';
+
+  @override
   String groupMemberRemoveConfirm(String name) {
     return 'Remove $name from the group?';
   }

@@ -535,6 +535,7 @@ final class LocalTransferController {
                     .where((member) => member != self)
                     .where((member) => _wired.containsKey(member.hex))
                     .length,
+            creator: record.creator,
             isCreator: record.creator == self,
             dissolved: record.dissolved,
           ),
