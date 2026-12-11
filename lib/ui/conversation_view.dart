@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../app/app.dart';
 import '../core/core.dart';
 import 'clipboard_paste.dart';
+import 'composer_text_controller.dart';
 import 'controller_scope.dart';
 import 'emoji_picker.dart';
 import 'external_links.dart';
@@ -27,6 +28,12 @@ import 'wechat/composer_tool.dart';
 import 'wechat/image_bubble.dart';
 import 'wechat/theme.dart';
 import 'widgets.dart';
+
+// Re-exported so the composer's staged-attachment model keeps the name the
+// tests and callers already import it under.
+export '../core/composer/composer_draft.dart'
+    show StagedAttachment, StagedAttachmentKind;
+export 'composer_text_controller.dart' show ComposerTextController;
 
 /// One Device's conversation: the messages, and the box that writes more.
 ///
@@ -95,7 +102,10 @@ class ConversationView extends StatefulWidget {
 }
 
 class _ConversationViewState extends State<ConversationView> {
-  final TextEditingController _message = TextEditingController();
+  /// The draft being composed: text and staged attachments interleaved, in
+  /// the order they were typed, dropped or pasted. The controller owns the
+  /// attachment registry — see [ComposerTextController].
+  final ComposerTextController _message = ComposerTextController();
   final ScrollController _scroll = ScrollController();
 
   /// Whether a drag from outside the window is over the drop area right now.
@@ -117,6 +127,14 @@ class _ConversationViewState extends State<ConversationView> {
   /// is, the same way the send greys out on an empty box.
   bool _polishing = false;
 
+  /// Whether a send is walking the draft's segments.
+  ///
+  /// The box keeps taking input while one runs — that is the point of
+  /// removing each segment as it goes — but a second 发送 is refused:
+  /// without the flag a double-click or a held Enter would offer the same
+  /// segment to the peer twice.
+  bool _sending = false;
+
   /// Whether the conversation is picking messages to forward.
   ///
   /// Entered from a message's 多选 line and left by 取消 or by a completed
@@ -131,11 +149,12 @@ class _ConversationViewState extends State<ConversationView> {
   /// copy of a message that may have just settled.
   final Set<String> _forwardChecked = {};
 
-  /// Files and pictures chosen for the next message, in the order they were
-  /// chosen. Nothing here has been offered to the peer yet: picking a file is
-  /// not sending one, and a message is read in the order it was composed, so
-  /// the text and everything staged leave together when 发送 is pressed.
-  final List<StagedAttachment> _staged = [];
+  /// Files and pictures chosen for the next message wait inside
+  /// [_message] itself, as sentinels in the text — see
+  /// [ComposerTextController]. Nothing here has been offered to the peer
+  /// yet: picking a file is not sending one, and a message is read in the
+  /// order it was composed, so the draft leaves segment by segment when
+  /// 发送 is pressed.
 
   /// The conversation key this view draws: the peer's hex for a direct
   /// conversation, the `g:`-prefixed id for a group — the same key
@@ -177,7 +196,9 @@ class _ConversationViewState extends State<ConversationView> {
     // this widget rather than of how its callers happen to key it.
     if (oldWidget.peer != widget.peer ||
         oldWidget.group?.id != widget.group?.id) {
-      _staged.clear();
+      // Clearing the text releases every staged attachment with it — the
+      // controller's reconciliation deletes an app-owned paste's temp file.
+      _message.clear();
       // A selection cannot survive into a conversation that replaced the one it
       // was made in either, and a stale one would let a copy on the new
       // conversation's menu put the old conversation's words on the clipboard.
@@ -191,9 +212,6 @@ class _ConversationViewState extends State<ConversationView> {
 
   @override
   void dispose() {
-    for (final attachment in _staged) {
-      if (attachment.appOwned) _deleteStagedFile(attachment.path);
-    }
     _message.dispose();
     _scroll.dispose();
     super.dispose();
@@ -220,85 +238,170 @@ class _ConversationViewState extends State<ConversationView> {
         view,
   ];
 
-  /// Sends the box: the text that was typed, then everything staged.
+  /// Sends the box: the draft's segments, in the order they were composed.
   ///
-  /// One message per staged file, as a picked file always was: a conversation
-  /// reads a line at a time, and a single bubble naming eight files is a folder
-  /// listing, not a message. Everything is sent before either list is cleared,
-  /// so a send that fails leaves the draft where it was and the user can try
-  /// again rather than having to choose the files over.
+  /// A file dropped before a sentence and another dropped after it are two
+  /// attachments around one text run, and they leave as three messages in
+  /// that order — the draft's own sequence, not "all text, then all files".
+  /// Each segment leaves the draft the moment it is sent or queued, so the
+  /// box visibly shrinks while a slow send walks it and a failure partway
+  /// leaves exactly what did not leave. Removal is per segment rather than a
+  /// prefix cut because the user may keep typing — or deleting — while the
+  /// sends run, and a segment is found again by what identifies it: a slot
+  /// for an attachment, the text itself for a run.
   void _sendMessage(LocalTransferController controller) {
-    final text = _message.text.trim();
-    final staged = List.of(_staged);
-    if (text.isEmpty && staged.isEmpty) return;
+    // A second 发送 while the first is still walking segments would offer
+    // the same file to the peer twice, and a folder send makes the window
+    // seconds wide rather than milliseconds.
+    if (_sending) return;
+    final draft = _message.text;
+    final segments = parseComposerDraft(draft);
+    if (segments.isEmpty) return;
+    // Who this send is for, captured once: the widget may be re-pointed at
+    // another conversation mid-send, and the segments still queued behind
+    // the in-flight one belong to the conversation the send started in.
     final group = widget.group;
+    final peer = widget.peer;
+    _sending = true;
     unawaited(
       guarded(context, () async {
-        if (group != null) {
-          // A group message is one message however many members it reaches:
-          // the controller mints the id once and fans out, queueing copies
-          // for members that are not reachable — so there is no "peer has no
-          // Session" case to fall back to here.
-          if (text.isNotEmpty) {
-            await controller.sendGroupText(
-              group.id,
-              text,
-              mentions: controller.mentionsInGroupText(group.id, text),
-            );
-          }
-          for (final attachment in staged) {
-            // A folder has no group form: the fan-out is per file, and a
-            // directory staged before the group was known is skipped rather
-            // than sent as one giant unnamed file.
-            if (attachment.isFolder) continue;
-            final file = File(attachment.path);
-            if (attachment.isImage) {
-              await controller.sendGroupImage(
-                group.id,
-                file,
-                appOwned: attachment.appOwned,
-              );
+        // How many code units the segments already sent have taken out of
+        // the draft — each text run's expected position is its original
+        // offset minus this, which is what `near` is for.
+        var removedBefore = 0;
+        try {
+          for (final segment in segments) {
+            // The view may be gone by the time a slow send reaches the next
+            // segment; the draft goes with it, so there is nothing left to
+            // remove from.
+            if (!mounted) return;
+            if (segment.isAttachment) {
+              final slot = segment.attachmentSlot!;
+              // A sentinel the registry cannot name is an orphan on its way
+              // out; there is nothing to send for it, so it counts as gone.
+              // A consumed attachment is one an earlier send already handed
+              // to a message record — a sentinel still naming it can only be
+              // a foreign duplicate, and it leaves without being offered
+              // again.
+              final attachment = _message.attachments[slot];
+              if (attachment != null && !attachment.consumed) {
+                // Ownership moves to the send *before* it starts reading:
+                // a deletion landing while the send is in flight must not
+                // take an app-owned temp file out from under a queue that
+                // is about to name it.
+                attachment.consumed = true;
+                try {
+                  await _sendStagedAttachment(
+                    controller,
+                    attachment,
+                    group,
+                    peer,
+                  );
+                } on Object {
+                  // The send refused before a message record could own the
+                  // file. If the sentinel is still in the draft the
+                  // attachment is the draft's again; if the user already
+                  // deleted it mid-send, the release left the file for a
+                  // send that never happened — this deletes it.
+                  if (identical(_message.attachments[slot], attachment)) {
+                    attachment.consumed = false;
+                  } else {
+                    _message.discardAppOwnedFile(attachment);
+                  }
+                  rethrow;
+                }
+              }
+              // The sentinel leaves exactly once, found by slot rather than
+              // by where it was when the send began — an edit elsewhere in
+              // the draft cannot strand it, and one that already deleted it
+              // leaves nothing to do.
+              _message.removeAttachmentForSlot(slot);
+              removedBefore += 1;
             } else {
-              await controller.sendGroupFile(group.id, file);
+              final segmentText = draft.substring(segment.start, segment.end);
+              final text = segmentText.trim();
+              if (text.isNotEmpty) {
+                await _sendDraftText(controller, text, group, peer);
+              }
+              removedBefore += _message.removeDraftText(
+                segmentText,
+                near: segment.start - removedBefore,
+              );
             }
           }
-        } else {
-          final peer = widget.peer!;
-          if (text.isNotEmpty) {
-            await _sendOrQueue(
-              () => controller.sendText(text, to: peer),
-              () => controller.queueUnsentMessage(
-                peer: peer,
-                kind: PayloadKind.text,
-                text: text,
-              ),
-            );
-          }
-          for (final attachment in staged) {
-            if (attachment.isFolder) {
-              await controller.sendFolder(Directory(attachment.path), to: peer);
-              continue;
-            }
-            final file = File(attachment.path);
-            await _sendOrQueue(
-              () => attachment.isImage
-                  ? attachment.appOwned
-                        ? controller.sendAppOwnedImage(file, to: peer)
-                        : controller.sendImage(file, to: peer)
-                  : controller.sendFile(file, to: peer),
-              () => controller.queueUnsentMessage(
-                peer: peer,
-                kind: attachment.isImage ? PayloadKind.image : PayloadKind.file,
-                file: file,
-                appOwned: attachment.appOwned,
-              ),
-            );
-          }
+        } finally {
+          _sending = false;
         }
-        _message.clear();
-        if (!mounted) return;
-        setState(() => _staged.clear());
       }),
+    );
+  }
+
+  /// Sends one text run of the draft — as a group message with its mentions
+  /// parsed, or as a direct one that queues when the peer is unreachable.
+  Future<void> _sendDraftText(
+    LocalTransferController controller,
+    String text,
+    GroupView? group,
+    Fingerprint? peer,
+  ) {
+    if (group != null) {
+      return controller.sendGroupText(
+        group.id,
+        text,
+        mentions: controller.mentionsInGroupText(group.id, text),
+      );
+    }
+    return _sendOrQueue(
+      () => controller.sendText(text, to: peer!),
+      () => controller.queueUnsentMessage(
+        peer: peer!,
+        kind: PayloadKind.text,
+        text: text,
+      ),
+    );
+  }
+
+  /// Sends one staged attachment — a picture as a picture, a file as a file,
+  /// a folder whole — the same dispatch the tray's send always used.
+  Future<void> _sendStagedAttachment(
+    LocalTransferController controller,
+    StagedAttachment attachment,
+    GroupView? group,
+    Fingerprint? peer,
+  ) async {
+    if (group != null) {
+      // A group carries no folders — the fan-out is per file — so one is
+      // skipped rather than sent as a giant unnamed file.
+      if (attachment.isFolder) return;
+      final file = File(attachment.path);
+      if (attachment.isImage) {
+        await controller.sendGroupImage(
+          group.id,
+          file,
+          appOwned: attachment.appOwned,
+        );
+      } else {
+        await controller.sendGroupFile(group.id, file);
+      }
+      return;
+    }
+    if (attachment.isFolder) {
+      await controller.sendFolder(Directory(attachment.path), to: peer!);
+      return;
+    }
+    final file = File(attachment.path);
+    await _sendOrQueue(
+      () => attachment.isImage
+          ? attachment.appOwned
+                ? controller.sendAppOwnedImage(file, to: peer!)
+                : controller.sendImage(file, to: peer!)
+          : controller.sendFile(file, to: peer!),
+      () => controller.queueUnsentMessage(
+        peer: peer!,
+        kind: attachment.isImage ? PayloadKind.image : PayloadKind.file,
+        file: file,
+        appOwned: attachment.appOwned,
+      ),
     );
   }
 
@@ -478,8 +581,10 @@ class _ConversationViewState extends State<ConversationView> {
   Future<void> _polishDraft() async {
     // Two taps can land before the rebuild that greys the tool out; the
     // second request would race its own dialog against the first one's
-    // result, so it is refused here rather than serialised below.
-    if (_polishing) return;
+    // result, so it is refused here rather than serialised below. A send in
+    // flight is refused for the same reason: its per-segment removals and a
+    // whole-draft 替换 would be editing the same text at once.
+    if (_polishing || _sending) return;
     final ai = widget.ai;
     final l10n = AppLocalizations.of(context);
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
@@ -491,14 +596,20 @@ class _ConversationViewState extends State<ConversationView> {
       toast(l10n.aiPolishNoRuntime);
       return;
     }
+    // A draft holding attachments is not polishable: the rewrite replaces
+    // the whole text, and there is no honest way to say where a file sat
+    // inside it afterwards. The tool is already greyed in this state; this
+    // is the same answer for a call that arrived anyway.
+    if (_message.attachments.isNotEmpty) return;
     final source = _message.text;
-    if (source.trim().isEmpty) return;
+    final plain = _message.plainText;
+    if (plain.trim().isEmpty) return;
 
     setState(() => _polishing = true);
     try {
       final String result;
       try {
-        result = await ai.polishText(source);
+        result = await ai.polishText(plain);
       } on AiNoModelException {
         toast(l10n.aiPolishNoModel);
         return;
@@ -582,6 +693,9 @@ class _ConversationViewState extends State<ConversationView> {
     // Without somewhere to send there is nowhere to send to, so this is an
     // ordinary text paste after all.
     if (!_canSend(controller)) return false;
+    // A polish owns the draft while it runs; a pasted picture would write a
+    // temp file and stage it underneath the freeze.
+    if (_polishing) return false;
 
     final clipboard = PasteResolution.paste;
 
@@ -593,29 +707,30 @@ class _ConversationViewState extends State<ConversationView> {
     if (!mounted || bytes == null) return false;
     final image = await writePastedImage(bytes);
     if (!mounted || image == null) return false;
-    setState(
-      () => _staged.add(
-        StagedAttachment(
-          path: image.path,
-          name: fileNameOf(image.path),
-          isImage: true,
-          appOwned: true,
-        ),
-      ),
-    );
-    return true;
+    return _message.insertAttachments([
+          StagedAttachment(
+            path: image.path,
+            name: fileNameOf(image.path),
+            kind: StagedAttachmentKind.image,
+            appOwned: true,
+            sizeBytes: _sizeOf(image.path),
+          ),
+        ]) >
+        0;
   }
 
   /// Puts each of [paths] in the composer, pictures as pictures and folders
-  /// as folders.
+  /// as folders — as sentinels in the text at the caret, in the order they
+  /// were handed in.
   ///
   /// Returns how many it staged, which is what tells a paste whether the
   /// clipboard held anything this app could carry: a path that names nothing
   /// at all — a broken link, a file that just left — is classified out, and
   /// classifying it out is not the same as having taken it.
   int _stagePaths(List<String> paths) {
-    // Pasting an image writes a temporary file this app owns; everything else
-    // a person chose or dropped is their own file and must never be removed.
+    // A polish owns the draft while it runs — the same freeze its 替换
+    // relies on — so nothing may be inserted into the box underneath it.
+    if (_polishing) return 0;
     final staged = <StagedAttachment>[];
     for (final path in paths) {
       // A directory has a path but no bytes of its own; it stages as a folder
@@ -628,8 +743,7 @@ class _ConversationViewState extends State<ConversationView> {
           StagedAttachment(
             path: path,
             name: fileNameOf(path),
-            isImage: false,
-            isFolder: true,
+            kind: StagedAttachmentKind.folder,
           ),
         );
         continue;
@@ -639,32 +753,26 @@ class _ConversationViewState extends State<ConversationView> {
           StagedAttachment(
             path: entry.file.path,
             name: fileNameOf(entry.file.path),
-            isImage: entry.isImage,
+            kind: entry.isImage
+                ? StagedAttachmentKind.image
+                : StagedAttachmentKind.file,
+            sizeBytes: _sizeOf(entry.file.path),
           ),
         );
       }
     }
     if (staged.isEmpty) return 0;
-    setState(() => _staged.addAll(staged));
-    return staged.length;
+    return _message.insertAttachments(staged);
   }
 
-  /// Takes the staged attachment at [index] back out of the composer.
-  void _removeStaged(int index) {
-    if (index < 0 || index >= _staged.length) return;
-    final removed = _staged.removeAt(index);
-    if (removed.appOwned) _deleteStagedFile(removed.path);
-    setState(() {});
-  }
-
-  /// Deletes one temporary file this application created.
-  void _deleteStagedFile(String path) {
+  /// The byte length a staged chip shows beside the name, or null when it
+  /// cannot be read — a file that left between being chosen and being
+  /// measured is not worth failing the staging over.
+  static int? _sizeOf(String path) {
     try {
-      final file = File(path);
-      if (file.existsSync()) file.deleteSync();
+      return File(path).lengthSync();
     } on Object {
-      // Best effort; a temp file that will not delete is not worth turning an
-      // attachment removal into a failure.
+      return null;
     }
   }
 
@@ -864,8 +972,6 @@ class _ConversationViewState extends State<ConversationView> {
                         else
                           ConversationComposer(
                             message: _message,
-                            attachments: _staged,
-                            onRemoveAttachment: _removeStaged,
                             onSend: () => _sendMessage(controller),
                             onPaste: () => _pasteIntoComposer(controller),
                             onAttach: canSend
@@ -882,11 +988,14 @@ class _ConversationViewState extends State<ConversationView> {
                             onEmoji: canSend && !_polishing
                                 ? (face) => _insertEmoji(controller, face)
                                 : null,
-                            // The polish tool is not a way to send — it
-                            // rewrites the draft — so it stays live even
-                            // when the peer is gone; only a request in
-                            // flight greys it.
-                            onPolish: _polishing ? null : _polishDraft,
+                            // A polish rewrites the whole draft, and a
+                            // draft holding attachments has no honest
+                            // rewrite — so the tool rests while any are
+                            // staged, not only while a request runs.
+                            onPolish:
+                                _polishing || _message.attachments.isNotEmpty
+                                ? null
+                                : _polishDraft,
                             inputEnabled: !_polishing,
                             recentEmojis: controller.recentEmojis,
                             autoFocus: widget.autoFocusComposer,
@@ -903,47 +1012,6 @@ class _ConversationViewState extends State<ConversationView> {
       ),
     );
   }
-}
-
-/// A file or a picture chosen for the next message but not sent yet.
-///
-/// The composer's own small model: it knows what to call the thing and whether
-/// it is drawn as a picture, and nothing else — the conversation owns the paths
-/// and does the sending.
-class StagedAttachment {
-  /// Stages [path], which will be sent as [name].
-  const StagedAttachment({
-    required this.path,
-    required this.name,
-    required this.isImage,
-    this.appOwned = false,
-    this.isFolder = false,
-  });
-
-  /// Where the bytes are, as the engine will read them — or, for a folder,
-  /// the directory they are read from at send time.
-  final String path;
-
-  /// What the tray says it is — a file chip's label, a thumbnail's tooltip.
-  final String name;
-
-  /// Whether the far side will draw it as a picture.
-  final bool isImage;
-
-  /// Whether this stages a whole directory rather than one file.
-  ///
-  /// A folder is one attachment and one Transfer: its files are enumerated
-  /// when 发送 is pressed, so what the chip shows is what was picked, not a
-  /// snapshot of what was inside it at that moment.
-  final bool isFolder;
-
-  /// Whether this is a temporary file the application itself created.
-  ///
-  /// True only for a picture pasted out of the clipboard, which this app wrote
-  /// into the temporary directory. Such a file can be taken away again when it
-  /// is un-staged or the view goes away; a file a person picked or dropped is
-  /// theirs and is never marked this way.
-  final bool appOwned;
 }
 
 /// The box a message is typed in, and the two things that can be done with it.
@@ -974,15 +1042,14 @@ class ConversationComposer extends StatefulWidget {
     this.onPolish,
     this.inputEnabled = true,
     this.recentEmojis = const [],
-    this.attachments = const [],
-    this.onRemoveAttachment,
     this.autoFocus = false,
   });
 
-  /// The text being typed. Owned by the caller so it survives a rebuild.
-  final TextEditingController message;
+  /// The draft being composed — text and staged attachments interleaved.
+  /// Owned by the caller so it survives a rebuild.
+  final ComposerTextController message;
 
-  /// Sends what is in [message], and everything in [attachments].
+  /// Sends what is in [message], segment by segment in draft order.
   final VoidCallback onSend;
 
   /// Stages whatever the clipboard is holding, and answers false when it held
@@ -1041,18 +1108,7 @@ class ConversationComposer extends StatefulWidget {
   /// The composer answers this itself rather than being told — what is in the
   /// box is its own business, and a caller that had to keep this in step with
   /// what the user typed would eventually get it wrong.
-  bool get hasSomethingToSend =>
-      message.text.trim().isNotEmpty || attachments.isNotEmpty;
-
-  /// Files and pictures chosen for this message that have not gone out yet.
-  ///
-  /// Drawn above the field so that what 发送 is about to release is visible
-  /// while the message beside it is being written.
-  final List<StagedAttachment> attachments;
-
-  /// Takes the attachment at the given index back out. Null when nothing can be
-  /// staged, which is the same condition as [onAttach] being null.
-  final ValueChanged<int>? onRemoveAttachment;
+  bool get hasSomethingToSend => message.hasDraftContent;
 
   /// Whether to request focus for the input field on the next frame.
   ///
@@ -1121,23 +1177,7 @@ class _ConversationComposerState extends State<ConversationComposer> {
   /// writing — not at the end of the line, which is where appending would
   /// put it.
   void _insertAtCaret(String text) {
-    final value = widget.message.value;
-    final selection = value.selection;
-    if (!selection.isValid) {
-      // Never focused, so there is no caret to insert at: the text goes on
-      // the end, which is what the field does with a caret it does not have.
-      widget.message.value = TextEditingValue(
-        text: value.text + text,
-        selection: TextSelection.collapsed(
-          offset: value.text.length + text.length,
-        ),
-      );
-      return;
-    }
-    widget.message.value = TextEditingValue(
-      text: value.text.replaceRange(selection.start, selection.end, text),
-      selection: TextSelection.collapsed(offset: selection.start + text.length),
-    );
+    widget.message.insertTextAtCaret(text);
     _focus.requestFocus();
   }
 
@@ -1181,32 +1221,19 @@ class _ConversationComposerState extends State<ConversationComposer> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (widget.attachments.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      WeChat.composerBoardPadding,
-                      WeChat.composerBoardPadding,
-                      WeChat.composerBoardPadding,
-                      0,
-                    ),
-                    child: _AttachmentTray(
-                      attachments: widget.attachments,
-                      onRemove: widget.onRemoveAttachment,
-                      removeTooltip: l10n.removeAttachment,
-                    ),
-                  ),
-                // The text area.
+                // The text area — attachments included: a staged file, picture
+                // or folder is a sentinel inside the field, drawn as a chip or
+                // thumbnail right where it was dropped, so what 发送 is about
+                // to release is visible *in* the message being written.
                 //
                 // It is the board's *content*, so it takes the board's padding —
                 // and the toolbar below it is a separate row rather than
                 // something sharing this row's baseline. WeChat's input area is
                 // two stacked things, not one line of controls.
                 Padding(
-                  padding: EdgeInsets.fromLTRB(
+                  padding: const EdgeInsets.fromLTRB(
                     WeChat.composerBoardPadding,
-                    widget.attachments.isNotEmpty
-                        ? 8
-                        : WeChat.composerBoardPadding,
+                    WeChat.composerBoardPadding,
                     WeChat.composerBoardPadding,
                     0,
                   ),
@@ -1263,7 +1290,11 @@ class _ConversationComposerState extends State<ConversationComposer> {
                       // The polish tool listens to the controller itself for
                       // the same reason the send does: an empty box has
                       // nothing to rewrite, and the controller's text is the
-                      // only honest answer to "is there anything here".
+                      // only honest answer to "is there anything here". The
+                      // staged-attachment check lives here too — staging one
+                      // does not rebuild this view, so `onPolish` can be a
+                      // stale non-null while the draft already holds files,
+                      // and only the listener sees that.
                       ListenableBuilder(
                         listenable: widget.message,
                         builder: (context, _) => ComposerTool(
@@ -1271,7 +1302,8 @@ class _ConversationComposerState extends State<ConversationComposer> {
                           icon: Icons.auto_awesome_outlined,
                           onPressed:
                               widget.onPolish != null &&
-                                  widget.message.text.trim().isNotEmpty
+                                  widget.message.attachments.isEmpty &&
+                                  widget.message.plainText.trim().isNotEmpty
                               ? widget.onPolish
                               : null,
                         ),
@@ -1342,7 +1374,7 @@ class _ComposerField extends StatelessWidget {
     required this.inputEnabled,
   });
 
-  final TextEditingController controller;
+  final ComposerTextController controller;
   final FocusNode focusNode;
   final String hint;
   final VoidCallback onSend;
@@ -1367,11 +1399,15 @@ class _ComposerField extends StatelessWidget {
 
   /// The paste [TextField] would have performed, done here because intercepting
   /// Ctrl+V stopped it from ever happening.
+  ///
+  /// Object characters are stripped before the text lands: a sentinel copied
+  /// out of a draft names an attachment in *that* draft's registry, and pasted
+  /// here it would resolve against this one's — or against none.
   Future<void> _pasteText() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text;
     if (text == null || text.isEmpty) return;
-    _insertAtCaret(text);
+    controller.insertTextAtCaret(stripComposerObjectChars(text));
   }
 
   /// Breaks the line, which is what Shift+Enter means here.
@@ -1379,39 +1415,7 @@ class _ComposerField extends StatelessWidget {
   /// Inserted by hand rather than left to the field, because the chord is
   /// claimed by the table above — see the doc on this widget for why it has to
   /// be claimed at all.
-  void _breakLine() => _insertAtCaret('\n');
-
-  /// Puts [text] where the caret is, following [TextField]'s own rule — the
-  /// selection is replaced, and the caret lands after what was inserted —
-  /// rather than appending, so that inserting over a selection behaves the way
-  /// it does everywhere else on the desktop.
-  ///
-  /// Written out by hand because both callers stopped the field from doing it
-  /// itself: one by claiming Ctrl+V, the other Shift+Enter.
-  void _insertAtCaret(String text) {
-    final value = controller.value;
-    final selection = value.selection;
-    if (!selection.isValid) {
-      // Never focused, so there is no selection to replace: the text goes on
-      // the end, which is what the field does with a caret it does not have.
-      controller.value = TextEditingValue(
-        text: value.text + text,
-        selection: TextSelection.collapsed(
-          offset: value.text.length + text.length,
-        ),
-      );
-      return;
-    }
-    final replaced = value.text.replaceRange(
-      selection.start,
-      selection.end,
-      text,
-    );
-    controller.value = TextEditingValue(
-      text: replaced,
-      selection: TextSelection.collapsed(offset: selection.start + text.length),
-    );
-  }
+  void _breakLine() => controller.insertTextAtCaret('\n');
 
   @override
   Widget build(BuildContext context) {
@@ -1656,228 +1660,6 @@ class _SendButton extends StatelessWidget {
         ),
       ),
       child: Text(label),
-    );
-  }
-}
-
-/// What is waiting in the composer, above the field.
-///
-/// A [Wrap] rather than a row, and rather than a bottom sheet: two files fit on
-/// one line, sixteen do not, and a composer that silently hid the eleventh is a
-/// composer that would send something the user could not see.
-class _AttachmentTray extends StatelessWidget {
-  const _AttachmentTray({
-    required this.attachments,
-    required this.onRemove,
-    required this.removeTooltip,
-  });
-
-  final List<StagedAttachment> attachments;
-  final ValueChanged<int>? onRemove;
-  final String removeTooltip;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (var index = 0; index < attachments.length; index++)
-          _AttachmentTile(
-            attachment: attachments[index],
-            // Indexed rather than keyed by name: two files can share a name —
-            // one picked from two folders — and the tile is positional anyway.
-            onRemove: onRemove == null ? null : () => onRemove!(index),
-            removeTooltip: removeTooltip,
-          ),
-      ],
-    );
-  }
-}
-
-/// One staged attachment, as the tray draws it.
-///
-/// A picture is a **thumbnail** — a square preview of its own bytes, the way
-/// the composer shows it. A name beside a picture glyph is what a *file* gets,
-/// because a file's name is the only thing it can be previewed by; a picture
-/// can be previewed by itself, and a screenshot the user just pasted is
-/// identified at a glance by what it shows rather than by `pasted-179…png`.
-/// The name is not lost — it is on the thumbnail's tooltip.
-class _AttachmentTile extends StatelessWidget {
-  const _AttachmentTile({
-    required this.attachment,
-    required this.onRemove,
-    required this.removeTooltip,
-  });
-
-  final StagedAttachment attachment;
-
-  /// Null when the composer cannot stage anything in the first place.
-  final VoidCallback? onRemove;
-
-  final String removeTooltip;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!attachment.isImage) {
-      return _AttachmentChip(
-        attachment: attachment,
-        onRemove: onRemove,
-        removeTooltip: removeTooltip,
-      );
-    }
-    final colors = WeChatColors.of(context);
-    final picture = ClipRRect(
-      borderRadius: BorderRadius.circular(WeChat.attachmentThumbRadius),
-      child: Tooltip(
-        message: attachment.name,
-        child: GestureDetector(
-          // The same lightbox a sent picture opens into: the tray's preview
-          // and the conversation's message are previews of the same bytes, so
-          // they answer a click the same way.
-          onTap: () => unawaited(
-            showImagePreview(
-              context,
-              path: attachment.path,
-              name: attachment.name,
-            ),
-          ),
-          child: Container(
-            width: WeChat.attachmentThumbSide,
-            height: WeChat.attachmentThumbSide,
-            // The grey a hole in the composer is drawn in — the same choice
-            // [ImageBubble] makes for its loading picture, and for the same
-            // reason: the box has to read as "a picture arriving", not as a
-            // white patch on the toolbar.
-            color: colors.pageBackground,
-            alignment: Alignment.center,
-            child: Image(
-              // Decoded at the size it is drawn — a tray of five screenshots
-              // is five previews, not five full-size decodes sitting in the
-              // image cache.
-              image: ResizeImage(
-                FileImage(File(attachment.path)),
-                width:
-                    (MediaQuery.devicePixelRatioOf(context) *
-                            WeChat.attachmentThumbSide)
-                        .round(),
-                allowUpscaling: false,
-              ),
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => Icon(
-                Icons.broken_image_outlined,
-                size: 20,
-                color: colors.secondaryText,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    return Stack(
-      children: [
-        picture,
-        Positioned(
-          top: 2,
-          right: 2,
-          // A real [IconButton] rather than a tappable glyph: it keeps the
-          // focus ring, the keyboard activation and the semantic label that a
-          // hand-rolled gesture detector would drop. On the thumbnail the
-          // button is the badge itself — a translucent dark circle with a
-          // white ×, which is what WeChat draws and what reads on any picture
-          // a user can paste, on either theme.
-          child: IconButton(
-            onPressed: onRemove,
-            tooltip: removeTooltip,
-            icon: const Icon(Icons.close, size: 12),
-            color: Colors.white,
-            // `color` is the enabled ink; without this the disabled × falls
-            // back to the theme's on-surface grey — near-black on the scrim
-            // circle, which reads as a missing glyph rather than a disabled
-            // one.
-            disabledColor: Colors.white38,
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(
-              width: WeChat.attachmentThumbBadge,
-              height: WeChat.attachmentThumbBadge,
-            ),
-            style: IconButton.styleFrom(backgroundColor: colors.scrim),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// One staged **file**, waiting for 发送 — the tray's chip, for the things that
-/// can only be previewed by their name.
-///
-/// A picture does not come here any more: it is drawn by [_AttachmentTile] as
-/// a thumbnail of its own bytes.
-class _AttachmentChip extends StatelessWidget {
-  const _AttachmentChip({
-    required this.attachment,
-    required this.onRemove,
-    required this.removeTooltip,
-  });
-
-  final StagedAttachment attachment;
-
-  /// Null when the composer cannot stage anything in the first place.
-  final VoidCallback? onRemove;
-
-  final String removeTooltip;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = WeChatColors.of(context);
-    return Container(
-      padding: const EdgeInsets.only(left: 8, right: 2, top: 2, bottom: 2),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: colors.divider),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            attachment.isFolder ? Icons.folder_outlined : Icons.attach_file,
-            size: 16,
-            color: colors.secondaryText,
-          ),
-          const SizedBox(width: 6),
-          // Bounded so that one long name cannot push 发送 off the row; the
-          // tooltip keeps the whole of it reachable.
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 180),
-            child: Tooltip(
-              message: attachment.name,
-              child: Text(
-                attachment.name,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: WeChat.fontSizePreview,
-                  color: colors.bubbleText,
-                ),
-              ),
-            ),
-          ),
-          // A real [IconButton] rather than a tappable glyph: it keeps the
-          // focus ring, the keyboard activation and the semantic label that a
-          // hand-rolled gesture detector would drop.
-          IconButton(
-            onPressed: onRemove,
-            tooltip: removeTooltip,
-            icon: const Icon(Icons.close, size: 14),
-            color: colors.secondaryText,
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 26, height: 26),
-          ),
-        ],
-      ),
     );
   }
 }

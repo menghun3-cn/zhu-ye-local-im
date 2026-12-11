@@ -34,7 +34,11 @@ same flag, because a read-only `TextField` does not stop them writing the
 controller), the send rests (a send would clear the box the 替换 is about
 to fill), and drops are refused. On an empty box the tool is disabled
 outright — the rewrite replaces the whole draft, so edits made during the
-wait would be silently overwritten. A reply that arrives after the user
+wait would be silently overwritten. A draft holding staged attachments is
+disabled the same way since
+[attachments sit inside the composer text](2026-12-11-attachments-sit-inside-the-composer-text.md):
+a rewrite has no honest way to say where a file sat inside the text, so the
+tool rests and `_polishDraft` refuses outright. A reply that arrives after the user
 switched tabs or covered the route is discarded with a toast rather than
 popped over the wrong surface (the `Visibility.of`/`isCurrentOf` pair the
 `DropTarget` already uses), and the write-back itself re-checks that the

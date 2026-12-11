@@ -13,7 +13,7 @@ void main() {
     WidgetTester tester,
     List<String> picked, {
     List<String> recent = const [],
-    TextEditingController? message,
+    ComposerTextController? message,
   }) {
     return tester.pumpWidget(
       MaterialApp(
@@ -23,12 +23,11 @@ void main() {
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         home: Scaffold(
           body: ConversationComposer(
-            message: message ?? TextEditingController(),
+            message: message ?? ComposerTextController(),
             onSend: () {},
             onPaste: () async => false,
             onAttach: () {},
             onEmoji: picked.add,
-            attachments: const [],
           ),
         ),
       ),
@@ -73,7 +72,7 @@ void main() {
   ) async {
     final l10n = lookupAppLocalizations(appLocale);
     final picked = <String>[];
-    final message = TextEditingController();
+    final message = ComposerTextController();
     await pumpComposer(tester, picked, message: message);
 
     await tester.tap(find.byTooltip(l10n.menuSendEmoji));
@@ -89,7 +88,7 @@ void main() {
   testWidgets('a face joins the words that were already typed', (tester) async {
     final l10n = lookupAppLocalizations(appLocale);
     final picked = <String>[];
-    final message = TextEditingController(text: '你好');
+    final message = ComposerTextController(text: '你好');
     await pumpComposer(tester, picked, message: message);
 
     await tester.tap(find.byTooltip(l10n.menuSendEmoji));
