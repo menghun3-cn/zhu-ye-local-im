@@ -65,8 +65,10 @@ the order they were composed. Each segment leaves the draft the moment it is
 sent or queued, found again by what identifies it rather than by where it sat
 when the send began: an attachment's sentinel by its slot
 (`removeAttachmentForSlot`), a text run by its own text (`removeDraftText`,
-trimmed fallback). That is what lets the user keep typing — or deleting —
-while a slow send walks the box: an edit elsewhere cannot strand a sent
+trimmed fallback, the occurrence nearest where it sat — identical runs either
+side of it make "first occurrence" a coin flip). That is what lets the user
+keep typing — or deleting — while a slow send walks the box: an edit
+elsewhere cannot strand a sent
 segment, and a segment the user already removed has nothing left to remove.
 A text run the user *rewrote* mid-send is the one case that stays: what
 remains is no longer the text that went out, and deleting it would delete
@@ -76,13 +78,19 @@ belongs to is captured up front, so a peer switch mid-send cannot redirect
 the segments still queued behind it.
 
 **A sent attachment's file is not the draft's to delete.** `StagedAttachment`
-gains `consumed`: set once its Transfer exists — sent or queued for an
-unreachable peer — because from then on the message record owns the file (an
-app-owned paste's temp file dies with the *message*, per
-`LocalTransferController.deleteMessage`). Releasing a consumed attachment is
-silent; only an attachment the user actually took back out gets its temp file
-deleted. Without this, a queued image's `localPath` pointed at a file the draft
-had just deleted, and its resend could only fail.
+gains `consumed`: set the moment a send *takes* the attachment — before the
+first byte is read, because a deletion landing mid-send must not take an
+app-owned temp file out from under a queue that is about to name it — and it
+stays set once the Transfer exists, sent or queued for an unreachable peer,
+because from then on the message record owns the file (an app-owned paste's
+temp file dies with the *message*, per `LocalTransferController.deleteMessage`).
+A send that fails hands the file back: `consumed` is cleared when the sentinel
+is still in the draft, and when the user already deleted it mid-send the
+release left the file for a send that never happened, so the view deletes it
+itself. Releasing a consumed attachment is silent; only an attachment the
+user actually took back out gets its temp file deleted. Without this, a
+queued image's `localPath` pointed at a file the draft had just deleted, and
+its resend could only fail.
 
 **The × deletes by slot, not by offset.** `removeAttachmentForSlot` finds the
 sentinel naming the registry slot wherever it sits now — an edit between the

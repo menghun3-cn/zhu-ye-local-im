@@ -150,24 +150,29 @@ class ComposerTextController extends TextEditingController {
     }
   }
 
-  /// Deletes the first occurrence of [segment] in the draft — what sending a
-  /// text segment does with it afterwards.
+  /// Deletes the occurrence of [segment] nearest [near] — what sending a
+  /// text segment does with it afterwards — and answers how many UTF-16 code
+  /// units went, so the caller can keep its own bearings on where the draft
+  /// now sits.
   ///
   /// The segment's own text is tried first, then its trimmed form, so an edit
-  /// that only touched the edges still finds its segment. A segment the user
-  /// rewrote while the send ran is *not* found and stays: what remains is no
-  /// longer the text that went out, and deleting it would delete their edit.
-  void removeDraftText(String segment) {
-    if (segment.isEmpty) return;
+  /// that only touched the edges still finds its segment. [near] is where the
+  /// segment sat when the send began: identical runs on either side of it
+  /// make "first occurrence" a coin flip, and the one nearest where it was is
+  /// the one that went out. A segment the user rewrote while the send ran is
+  /// *not* found and stays: what remains is no longer the text that went
+  /// out, and deleting it would delete their edit.
+  int removeDraftText(String segment, {int? near}) {
+    if (segment.isEmpty) return 0;
     final draft = text;
-    var at = draft.indexOf(segment);
+    var at = _nearestOccurrence(draft, segment, near);
     var length = segment.length;
     if (at < 0) {
       final trimmed = segment.trim();
-      if (trimmed.isEmpty || trimmed == segment) return;
-      at = draft.indexOf(trimmed);
+      if (trimmed.isEmpty || trimmed == segment) return 0;
+      at = _nearestOccurrence(draft, trimmed, near);
       length = trimmed.length;
-      if (at < 0) return;
+      if (at < 0) return 0;
     }
     final cleaned = draft.replaceRange(at, at + length, '');
 
@@ -191,6 +196,22 @@ class ComposerTextController extends TextEditingController {
             )
           : selection,
     );
+    return length;
+  }
+
+  /// The index of the occurrence of [needle] in [haystack] nearest [near],
+  /// or the first one when [near] is null.
+  static int _nearestOccurrence(String haystack, String needle, int? near) {
+    var best = -1;
+    var at = haystack.indexOf(needle);
+    while (at >= 0) {
+      if (best < 0 ||
+          (near != null && (at - near).abs() < (best - near).abs())) {
+        best = at;
+      }
+      at = haystack.indexOf(needle, at + 1);
+    }
+    return best;
   }
 
   /// Keeps the registry and the text in step, in both directions.
@@ -269,6 +290,14 @@ class ComposerTextController extends TextEditingController {
     } finally {
       _reconciling = false;
     }
+  }
+
+  /// Deletes the temp file of an app-owned attachment a send took ownership
+  /// of and then failed to hand to a message — the one case reconciliation
+  /// cannot cover, because it already released the attachment while the send
+  /// still owned the file.
+  void discardAppOwnedFile(StagedAttachment attachment) {
+    if (attachment.appOwned) _deleteAppOwnedFile(attachment.path);
   }
 
   /// Deletes one temporary file this application created.

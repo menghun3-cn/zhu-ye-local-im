@@ -265,8 +265,16 @@ class _ConversationViewState extends State<ConversationView> {
     _sending = true;
     unawaited(
       guarded(context, () async {
+        // How many code units the segments already sent have taken out of
+        // the draft — each text run's expected position is its original
+        // offset minus this, which is what `near` is for.
+        var removedBefore = 0;
         try {
           for (final segment in segments) {
+            // The view may be gone by the time a slow send reaches the next
+            // segment; the draft goes with it, so there is nothing left to
+            // remove from.
+            if (!mounted) return;
             if (segment.isAttachment) {
               final slot = segment.attachmentSlot!;
               // A sentinel the registry cannot name is an orphan on its way
@@ -277,29 +285,48 @@ class _ConversationViewState extends State<ConversationView> {
               // again.
               final attachment = _message.attachments[slot];
               if (attachment != null && !attachment.consumed) {
-                await _sendStagedAttachment(
-                  controller,
-                  attachment,
-                  group,
-                  peer,
-                );
-                // The message record owns the file from here — sent or
-                // queued — so the draft's release must not take an
-                // app-owned temp file out from under it.
+                // Ownership moves to the send *before* it starts reading:
+                // a deletion landing while the send is in flight must not
+                // take an app-owned temp file out from under a queue that
+                // is about to name it.
                 attachment.consumed = true;
+                try {
+                  await _sendStagedAttachment(
+                    controller,
+                    attachment,
+                    group,
+                    peer,
+                  );
+                } on Object {
+                  // The send refused before a message record could own the
+                  // file. If the sentinel is still in the draft the
+                  // attachment is the draft's again; if the user already
+                  // deleted it mid-send, the release left the file for a
+                  // send that never happened — this deletes it.
+                  if (identical(_message.attachments[slot], attachment)) {
+                    attachment.consumed = false;
+                  } else {
+                    _message.discardAppOwnedFile(attachment);
+                  }
+                  rethrow;
+                }
               }
               // The sentinel leaves exactly once, found by slot rather than
               // by where it was when the send began — an edit elsewhere in
               // the draft cannot strand it, and one that already deleted it
               // leaves nothing to do.
               _message.removeAttachmentForSlot(slot);
+              removedBefore += 1;
             } else {
               final segmentText = draft.substring(segment.start, segment.end);
               final text = segmentText.trim();
               if (text.isNotEmpty) {
                 await _sendDraftText(controller, text, group, peer);
               }
-              _message.removeDraftText(segmentText);
+              removedBefore += _message.removeDraftText(
+                segmentText,
+                near: segment.start - removedBefore,
+              );
             }
           }
         } finally {
@@ -554,8 +581,10 @@ class _ConversationViewState extends State<ConversationView> {
   Future<void> _polishDraft() async {
     // Two taps can land before the rebuild that greys the tool out; the
     // second request would race its own dialog against the first one's
-    // result, so it is refused here rather than serialised below.
-    if (_polishing) return;
+    // result, so it is refused here rather than serialised below. A send in
+    // flight is refused for the same reason: its per-segment removals and a
+    // whole-draft 替换 would be editing the same text at once.
+    if (_polishing || _sending) return;
     final ai = widget.ai;
     final l10n = AppLocalizations.of(context);
     final overlay = Overlay.maybeOf(context, rootOverlay: true);

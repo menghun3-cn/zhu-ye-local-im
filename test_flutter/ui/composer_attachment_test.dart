@@ -332,7 +332,7 @@ void main() {
       addTearDown(message.dispose);
 
       // The segment's own span goes, edges and all.
-      message.removeDraftText('say hi ');
+      expect(message.removeDraftText('say hi '), 7);
       expect(message.text, 'there');
 
       // An edit that only touched the edges still finds its segment through
@@ -346,6 +346,51 @@ void main() {
       message.text = 'heXllo';
       message.removeDraftText('hello');
       expect(message.text, 'heXllo');
+    });
+
+    test('of two identical runs the one nearest where it sat goes', () {
+      final message = ComposerTextController(text: 'hi there hi');
+      addTearDown(message.dispose);
+
+      // The second 'hi' is the segment that went out — `near` is where it
+      // sat in the draft the send began from, so the first 'hi' (text the
+      // user added while the send ran) is the one that stays.
+      message.removeDraftText('hi', near: 9);
+      expect(message.text, 'hi there ');
+
+      // Without a hint the first occurrence goes, as before.
+      message.removeDraftText('hi');
+      expect(message.text, ' there ');
+    });
+
+    test('a failed send discards only the app-owned temp file', () {
+      final dir = tempDirectory('composer-discard-');
+      final owned = File('${dir.path}${Platform.pathSeparator}o.png');
+      owned.writeAsBytesSync(onePixelPng);
+      final theirs = File('${dir.path}${Platform.pathSeparator}t.png');
+      theirs.writeAsBytesSync(onePixelPng);
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
+
+      // The send took ownership and failed after the draft had let go:
+      // the app's own temp file goes, a file that was never ours stays.
+      message.discardAppOwnedFile(
+        StagedAttachment(
+          path: owned.path,
+          name: 'o.png',
+          kind: StagedAttachmentKind.image,
+          appOwned: true,
+        ),
+      );
+      expect(owned.existsSync(), isFalse);
+      message.discardAppOwnedFile(
+        StagedAttachment(
+          path: theirs.path,
+          name: 't.png',
+          kind: StagedAttachmentKind.image,
+        ),
+      );
+      expect(theirs.existsSync(), isTrue);
     });
 
     test('a second copy of a live sentinel is foreign and stripped', () {
