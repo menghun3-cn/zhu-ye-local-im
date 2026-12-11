@@ -2311,4 +2311,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get aiDefaultModelHint =>
       'The model built-in AI features use, such as polishing a message draft. Automatic prefers a routing group, then the first available model.';
+
+  @override
+  String get aiPolishPromptTitle => 'Polish prompt';
+
+  @override
+  String get aiPolishPromptHint =>
+      'System prompt sent with every polish request. Leave empty to use the built-in one.';
 }

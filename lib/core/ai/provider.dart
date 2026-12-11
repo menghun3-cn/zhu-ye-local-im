@@ -319,6 +319,7 @@ final class AiConfig {
     this.gateway = const AiGatewayConfig(),
     this.builtinsSeeded = false,
     this.defaultModel,
+    this.polishPrompt,
   });
 
   final List<AiProvider> providers;
@@ -334,6 +335,15 @@ final class AiConfig {
   /// longer resolves falls back the same way rather than failing the
   /// feature — the setting names a preference, not a contract.
   final String? defaultModel;
+
+  /// The system prompt the polish feature sends, replacing the built-in
+  /// default when non-empty.
+  ///
+  /// Null or empty means the built-in prompt — the one that demands the
+  /// polished text and nothing else. A custom prompt is the user's own
+  /// contract with the model: whatever it asks for is what the draft gets,
+  /// including answers that are not polishes at all.
+  final String? polishPrompt;
 
   /// Whether the first-run built-in providers were already written. Seeded
   /// once and never again: a user who deletes one keeps it deleted, and a
@@ -370,12 +380,14 @@ final class AiConfig {
     AiGatewayConfig? gateway,
     bool? builtinsSeeded,
     String? defaultModel,
+    String? polishPrompt,
   }) => AiConfig(
     providers: providers ?? this.providers,
     routingGroups: routingGroups ?? this.routingGroups,
     gateway: gateway ?? this.gateway,
     builtinsSeeded: builtinsSeeded ?? this.builtinsSeeded,
     defaultModel: defaultModel ?? this.defaultModel,
+    polishPrompt: polishPrompt ?? this.polishPrompt,
   );
 
   Map<String, Object?> toJson() => {
@@ -386,6 +398,8 @@ final class AiConfig {
     'builtinsSeeded': builtinsSeeded,
     if (defaultModel != null && defaultModel!.isNotEmpty)
       'defaultModel': defaultModel,
+    if (polishPrompt != null && polishPrompt!.isNotEmpty)
+      'polishPrompt': polishPrompt,
   };
 
   factory AiConfig.fromJson(Map<String, Object?> json) {
@@ -405,6 +419,10 @@ final class AiConfig {
       builtinsSeeded: json['builtinsSeeded'] as bool? ?? false,
       defaultModel: switch (json['defaultModel']) {
         final String model when model.isNotEmpty => model,
+        _ => null,
+      },
+      polishPrompt: switch (json['polishPrompt']) {
+        final String prompt when prompt.isNotEmpty => prompt,
         _ => null,
       },
     );

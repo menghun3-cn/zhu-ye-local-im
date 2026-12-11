@@ -2208,4 +2208,10 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get aiDefaultModelHint =>
       '应用内 AI 功能（如美化消息草稿）默认使用的模型。「自动」优先使用路由组，其次第一个可用模型。';
+
+  @override
+  String get aiPolishPromptTitle => '美化提示词';
+
+  @override
+  String get aiPolishPromptHint => '每次美化请求携带的系统提示词。留空使用内置默认提示词。';
 }

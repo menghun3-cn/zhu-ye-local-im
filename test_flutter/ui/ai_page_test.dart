@@ -71,7 +71,7 @@ void main() {
     await tester.pump();
     final l10n = lookupAppLocalizations(appLocale);
 
-    // All four sub-pages exist as tabs. The gateway tab's label collides
+    // All five sub-pages exist as tabs. The gateway tab's label collides
     // with the routing canvas's gateway node ("网关"/"Gateway"), so tabs
     // are found inside Tab widgets rather than as bare text.
     expect(find.text(l10n.aiRoutingTitle), findsOneWidget);

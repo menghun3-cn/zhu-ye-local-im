@@ -4032,6 +4032,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The model built-in AI features use, such as polishing a message draft. Automatic prefers a routing group, then the first available model.'**
   String get aiDefaultModelHint;
+
+  /// No description provided for @aiPolishPromptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Polish prompt'**
+  String get aiPolishPromptTitle;
+
+  /// No description provided for @aiPolishPromptHint.
+  ///
+  /// In en, this message translates to:
+  /// **'System prompt sent with every polish request. Leave empty to use the built-in one.'**
+  String get aiPolishPromptHint;
 }
 
 class _AppLocalizationsDelegate
