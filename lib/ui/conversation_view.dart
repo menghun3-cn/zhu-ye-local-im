@@ -770,7 +770,14 @@ class _ConversationViewState extends State<ConversationView> {
     }
     if (staged.isEmpty) return 0;
     final inserted = _message.insertAttachments(staged);
-    if (inserted > 0) _composerFocus.requestFocus();
+    if (inserted > 0) {
+      // After the frame, the way [_send] and the autofocus path do it: the
+      // staging itself rebuilds the composer, and a focus request that lands
+      // inside that frame can be answered by the scope instead of the field.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _composerFocus.requestFocus();
+      });
+    }
     return inserted;
   }
 
