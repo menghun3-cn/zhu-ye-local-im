@@ -135,6 +135,12 @@ class _ConversationViewState extends State<ConversationView> {
   /// segment to the peer twice.
   bool _sending = false;
 
+  /// Focus for the composer's field, owned here so a staged attachment can
+  /// put the caret back in the box. A drop or a pick leaves focus wherever
+  /// the last click — or the OS's file dialog — put it, and the point of
+  /// staging is that the user keeps writing beside what arrived.
+  final FocusNode _composerFocus = FocusNode();
+
   /// Whether the conversation is picking messages to forward.
   ///
   /// Entered from a message's 多选 line and left by 取消 or by a completed
@@ -213,6 +219,7 @@ class _ConversationViewState extends State<ConversationView> {
   @override
   void dispose() {
     _message.dispose();
+    _composerFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -762,7 +769,9 @@ class _ConversationViewState extends State<ConversationView> {
       }
     }
     if (staged.isEmpty) return 0;
-    return _message.insertAttachments(staged);
+    final inserted = _message.insertAttachments(staged);
+    if (inserted > 0) _composerFocus.requestFocus();
+    return inserted;
   }
 
   /// The byte length a staged chip shows beside the name, or null when it
@@ -972,6 +981,7 @@ class _ConversationViewState extends State<ConversationView> {
                         else
                           ConversationComposer(
                             message: _message,
+                            focusNode: _composerFocus,
                             onSend: () => _sendMessage(controller),
                             onPaste: () => _pasteIntoComposer(controller),
                             onAttach: canSend
@@ -1043,6 +1053,7 @@ class ConversationComposer extends StatefulWidget {
     this.inputEnabled = true,
     this.recentEmojis = const [],
     this.autoFocus = false,
+    this.focusNode,
   });
 
   /// The draft being composed — text and staged attachments interleaved.
@@ -1116,12 +1127,23 @@ class ConversationComposer extends StatefulWidget {
   /// or external request) so they can start typing immediately.
   final bool autoFocus;
 
+  /// The field's focus node, when the caller owns it.
+  ///
+  /// Owned outside so the conversation can put the caret back after staging
+  /// an attachment — a drop or a pick arrives with focus somewhere else
+  /// entirely. Null leaves the composer its own node, which is what the
+  /// widget tests get.
+  final FocusNode? focusNode;
+
   @override
   State<ConversationComposer> createState() => _ConversationComposerState();
 }
 
 class _ConversationComposerState extends State<ConversationComposer> {
-  final FocusNode _focus = FocusNode();
+  /// The node the field uses when the caller did not bring its own.
+  final FocusNode _internalFocus = FocusNode();
+
+  FocusNode get _focus => widget.focusNode ?? _internalFocus;
 
   @override
   void initState() {
@@ -1145,7 +1167,8 @@ class _ConversationComposerState extends State<ConversationComposer> {
 
   @override
   void dispose() {
-    _focus.dispose();
+    // An externally owned node is the owner's to dispose.
+    if (widget.focusNode == null) _internalFocus.dispose();
     super.dispose();
   }
 

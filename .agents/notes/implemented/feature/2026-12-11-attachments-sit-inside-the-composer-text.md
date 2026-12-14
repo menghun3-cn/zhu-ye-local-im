@@ -96,6 +96,12 @@ its resend could only fail.
 sentinel naming the registry slot wherever it sits now — an edit between the
 chip's build and the tap cannot make the × delete a neighbouring character.
 
+**Staging hands the caret back.** Every road that stages — a drop, a pick, a
+pasted file — ends in `_stagePaths`, which asks the view-owned focus node for
+the field once something landed: a drop or the OS's file dialog leaves focus
+wherever it was, and the point of staging is that the user keeps writing
+beside what arrived.
+
 **AI polish rests while attachments are staged.** A rewrite replaces the whole
 draft and has no honest way to say where a file sat inside it, so the tool is
 disabled and `_polishDraft` refuses outright. The check lives in the button's
