@@ -79,6 +79,11 @@ Status: implemented
 `_stagePaths`，有东西落进草稿后它向视图持有的焦点节点要回输入框焦点：拖放
 或系统文件对话框结束时焦点停在别处，而暂存的意义正是让用户接着写。
 
+**输入框的 strut 关掉了。** `EditableText` 默认用强制 strut —— 每行都恰好
+是文字样式的行高 —— 40px 的缩略图在它下面撑不开行，于是图片画到了相邻行
+上。composer 传 `StrutStyle.disabled`：每行按行上实际内容的高度走，纯文字
+仍由自己的 `height` 倍率决定，看起来不变。
+
 **有附件时 AI 润色歇着。** 重写是整段替换，说不清一个文件在里面坐在哪一句
 话里，所以工具禁用、`_polishDraft` 直接拒绝。这个检查放在按钮自己的
 `ListenableBuilder` 里，而不只在视图传下来的 `onPolish` 参数上：暂存附件

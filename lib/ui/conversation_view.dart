@@ -1528,6 +1528,12 @@ class _ComposerField extends StatelessWidget {
                 child: TextField(
                   controller: controller,
                   focusNode: focusNode,
+                  // The editable's default strut forces every line to the
+                  // text style's height — which a 40px attachment thumbnail
+                  // cannot grow, so it would paint over the lines around it.
+                  // Disabled, each line takes the height of what is actually
+                  // on it; plain text keeps its own `height` multiplier.
+                  strutStyle: StrutStyle.disabled,
                   // Read-only rather than disabled while a polish runs: the
                   // draft stays readable and copyable, and this flag is what
                   // the shortcut actions above check before writing.

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_transfer/core/core.dart';
@@ -125,6 +126,65 @@ void main() {
         find.byIcon(Icons.broken_image_outlined),
         findsNothing,
         reason: 'a real PNG decodes',
+      );
+    });
+
+    testWidgets('a line holding a thumbnail grows to fit it', (tester) async {
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
+      final png = pngFixture('inline-tall.png', onePixelPng);
+      message.insertAttachments([
+        StagedAttachment(
+          path: png.path,
+          name: 'tall.png',
+          kind: StagedAttachmentKind.image,
+        ),
+      ]);
+      message.insertTextAtCaret('\nhello');
+      await pumpComposer(tester, message);
+      await tester.pump();
+      await letDecodeSettle(tester);
+
+      // The editable's default strut forces every line to the text style's
+      // height; a 40px thumbnail then paints over the lines around it. With
+      // the strut disabled the sentinel's own line grows to hold it.
+      RenderEditable? editable;
+      void visit(Element e) {
+        if (editable != null) return;
+        if (e is RenderObjectElement && e.renderObject is RenderEditable) {
+          editable = e.renderObject as RenderEditable;
+          return;
+        }
+        e.visitChildren(visit);
+      }
+
+      visit(tester.element(find.byType(EditableText).first));
+      final field = editable;
+      if (field == null) fail('no RenderEditable found');
+
+      // Draft is [sentinel]\nhello: offset 0 is the thumbnail's line,
+      // offset 2 the first letter of the line under it.
+      final thumbLine = field
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: 1),
+          )
+          .first
+          .toRect();
+      final textLine = field
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 2, extentOffset: 3),
+          )
+          .first
+          .toRect();
+      expect(
+        thumbLine.height,
+        greaterThanOrEqualTo(40),
+        reason: 'the thumbnail line is as tall as the thumbnail',
+      );
+      expect(
+        textLine.top,
+        greaterThanOrEqualTo(thumbLine.bottom - 0.5),
+        reason: 'the next line starts below the thumbnail, not under it',
       );
     });
 

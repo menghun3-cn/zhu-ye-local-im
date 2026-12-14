@@ -102,6 +102,12 @@ the field once something landed: a drop or the OS's file dialog leaves focus
 wherever it was, and the point of staging is that the user keeps writing
 beside what arrived.
 
+**The field's strut is off.** `EditableText` defaults to a forced strut —
+every line exactly the text style's height — and a 40px thumbnail cannot grow
+its line under it, so the image painted over the lines around it. The composer
+passes `StrutStyle.disabled`: each line now takes the height of what sits on
+it, while plain text keeps its own `height` multiplier and looks the same.
+
 **AI polish rests while attachments are staged.** A rewrite replaces the whole
 draft and has no honest way to say where a file sat inside it, so the tool is
 disabled and `_polishDraft` refuses outright. The check lives in the button's
