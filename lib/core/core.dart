@@ -29,6 +29,7 @@ export 'clipboard/clipboard_entry.dart';
 export 'clipboard/clipboard_mirror.dart';
 export 'clipboard/polling_clipboard_watcher.dart';
 export 'clipboard/system_clipboard.dart';
+export 'composer/composer_draft.dart';
 export 'devtools/cron.dart';
 export 'devtools/devtools.dart';
 export 'devtools/diff.dart';

@@ -10,12 +10,12 @@ import 'package:local_transfer/ui/wechat/theme.dart';
 import '../support/ui_harness.dart';
 
 /// The composer's folder half: the toolbar's second attach tool, and the chip
-/// a staged folder draws in the tray.
+/// a staged folder draws inside the text line.
 void main() {
-  /// Pumps the composer with [attachments] staged and [onAttachFolder] wired.
+  /// Pumps the composer over [message] with [onAttachFolder] wired.
   Future<void> pumpComposer(
     WidgetTester tester, {
-    List<StagedAttachment> attachments = const [],
+    required ComposerTextController message,
     VoidCallback? onAttachFolder,
   }) {
     return tester.pumpWidget(
@@ -26,13 +26,11 @@ void main() {
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         home: Scaffold(
           body: ConversationComposer(
-            message: TextEditingController(),
+            message: message,
             onSend: () {},
             onPaste: () async => false,
             onAttach: () {},
             onAttachFolder: onAttachFolder,
-            attachments: attachments,
-            onRemoveAttachment: (_) {},
           ),
         ),
       ),
@@ -40,24 +38,24 @@ void main() {
   }
 
   group('the composer folder attachment', () {
-    testWidgets('a staged folder is a name chip with a folder glyph', (
+    testWidgets('a staged folder is a chip with a folder glyph', (
       tester,
     ) async {
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
       final home = tempDirectory('composer-folder-');
       final folder = Directory('${home.path}${Platform.pathSeparator}pics');
       folder.createSync();
 
-      await pumpComposer(
-        tester,
-        attachments: [
-          StagedAttachment(
-            path: folder.path,
-            name: 'pics',
-            isImage: false,
-            isFolder: true,
-          ),
-        ],
-      );
+      message.insertAttachments([
+        StagedAttachment(
+          path: folder.path,
+          name: 'pics',
+          kind: StagedAttachmentKind.folder,
+        ),
+      ]);
+      await pumpComposer(tester, message: message);
+      await tester.pump();
 
       expect(find.text('pics'), findsOneWidget);
       expect(find.byIcon(Icons.folder_outlined), findsWidgets);
@@ -70,8 +68,14 @@ void main() {
     });
 
     testWidgets('the folder tool asks for a folder', (tester) async {
+      final message = ComposerTextController();
+      addTearDown(message.dispose);
       var asked = 0;
-      await pumpComposer(tester, onAttachFolder: () => asked++);
+      await pumpComposer(
+        tester,
+        message: message,
+        onAttachFolder: () => asked++,
+      );
 
       await tester.tap(find.byTooltip(l10n.menuSendFolder));
       await tester.pump();

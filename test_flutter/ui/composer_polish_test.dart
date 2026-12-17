@@ -14,7 +14,7 @@ void main() {
   /// Pumps the composer with [onPolish] wired and [message] as its text.
   Future<void> pumpComposer(
     WidgetTester tester, {
-    required TextEditingController message,
+    required ComposerTextController message,
     VoidCallback? onPolish,
     VoidCallback? onSend,
     bool inputEnabled = true,
@@ -45,7 +45,7 @@ void main() {
   testWidgets('the polish tool sits beside the folder tool and asks', (
     tester,
   ) async {
-    final message = TextEditingController(text: '帮我看看这个');
+    final message = ComposerTextController(text: '帮我看看这个');
     addTearDown(message.dispose);
     var asked = 0;
     await pumpComposer(tester, message: message, onPolish: () => asked++);
@@ -59,7 +59,7 @@ void main() {
   testWidgets('an empty box has nothing to rewrite, so the tool is off', (
     tester,
   ) async {
-    final message = TextEditingController();
+    final message = ComposerTextController();
     addTearDown(message.dispose);
     var asked = 0;
     await pumpComposer(tester, message: message, onPolish: () => asked++);
@@ -79,7 +79,7 @@ void main() {
   });
 
   testWidgets('a polish already in flight greys the tool out', (tester) async {
-    final message = TextEditingController(text: 'draft');
+    final message = ComposerTextController(text: 'draft');
     addTearDown(message.dispose);
     await pumpComposer(tester, message: message, onPolish: null);
 
@@ -94,7 +94,7 @@ void main() {
   testWidgets('a frozen draft cannot be sent by button or by Enter', (
     tester,
   ) async {
-    final message = TextEditingController(text: 'draft');
+    final message = ComposerTextController(text: 'draft');
     addTearDown(message.dispose);
     var sends = 0;
     await pumpComposer(

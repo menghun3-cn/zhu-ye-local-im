@@ -19,7 +19,7 @@ Status: implemented
 **输入区按微信的样子画。** 各个尺寸都是从微信桌面端**量**出来的，而不是挑出来的，并以具名的 token 记在 `WeChat` 里，各写一次：
 
 - 输入区是一块**圆角白板**（`composerBoardRadius` 8），底色是 `composerBoard`（#FAFAFA），四周画一圈一像素的 `composerBoardBorder` 发丝线（#E0E0E0），与窗口边缘隔开 `composerBoardMargin`（10）。
-- **文字区**高 `composerFieldHeight`（56），而且**没有框**：不描边、不自己填色、聚焦时也不发光。白板本身就是那个框。文字是 `composerFontSize`（15），与它所属的会话正文同一档。
+- **文字区**没有框，随草稿长高：没打字时留四行（`minLines: 4`），超过十行开始滚动（`maxLines: 10`）。`composerFieldHeight`（56）只剩一个不再起作用的下限。不描边、不自己填色、聚焦时也不发光——白板本身就是那个框。文字是 `composerFontSize`（15），与它所属的会话正文同一档。
 - **工具**是无线描线描的字形（`ComposerTool`），墨迹 `composerIconSize`（22），可点区域 `composerIconBox`（28），彼此隔 `composerIconGap`（17）——从一颗字形的中心到下一颗是 45 像素，与微信量出来的相同。表情在前，文件在后，两者都没有框、没有高亮、没有水波纹。
 - **发送**是白板**右下角**的一小块：`composerSendWidth`（60）乘 `composerSendHeight`（31），圆角 `composerSendRadius`（6），离右边 `composerSendRightInset`（13），离下边 `composerSendBottomInset`（10）。
 

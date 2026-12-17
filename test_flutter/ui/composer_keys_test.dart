@@ -27,7 +27,7 @@ void main() {
     WidgetTester tester,
     List<String> sent,
   ) async {
-    final message = TextEditingController();
+    final message = ComposerTextController();
     await tester.pumpWidget(
       MaterialApp(
         theme: WeChat.theme(WeChatColors.light),
@@ -220,6 +220,41 @@ void main() {
         height,
         greaterThanOrEqualTo(WeChat.composerFieldHeight),
         reason: 'the reference\'s text area is 56 tall for one line',
+      );
+    });
+
+    testWidgets('the text area opens four lines tall and stops at ten', (
+      tester,
+    ) async {
+      double fieldHeight() => tester
+          .getSize(
+            find
+                .ancestor(
+                  of: find.byType(TextField),
+                  matching: find.byType(ConstrainedBox),
+                )
+                .first,
+          )
+          .height;
+
+      // One line is the font size times its height multiplier; the padding
+      // is the field's own vertical inset, added once around the lines.
+      double linesHeight(int lines) =>
+          lines * WeChat.composerFontSize * WeChat.lineHeightBody +
+          2 * WeChat.composerFieldVPadding;
+
+      await pumpComposer(tester, <String>[]);
+      expect(
+        fieldHeight(),
+        closeTo(linesHeight(4), 1),
+        reason: 'an empty draft still shows four lines of room',
+      );
+
+      await type(tester, List.filled(12, 'a line of draft').join('\n'));
+      expect(
+        fieldHeight(),
+        closeTo(linesHeight(10), 1),
+        reason: 'past ten lines the field scrolls instead of growing',
       );
     });
 
