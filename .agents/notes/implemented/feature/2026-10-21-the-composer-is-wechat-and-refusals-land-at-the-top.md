@@ -40,10 +40,12 @@ named tokens so they are stated once:
   `composerBoard` (#FAFAFA), drawn with a one-pixel `composerBoardBorder`
   hairline (#E0E0E0) around it, floating with `composerBoardMargin` (10)
   from the window's edge.
-- The **text area** is `composerFieldHeight` (56) tall and **unframed**: no
-  border, no fill of its own, no focus ring. The board *is* the frame. The
-  text is `composerFontSize` (15), the size of the conversation body it
-  belongs to.
+- The **text area** is **unframed** and grows with its draft: four lines of
+  room before anything is typed (`minLines: 4`), scrolling past ten
+  (`maxLines: 10`). `composerFieldHeight` (56) survives only as a floor that
+  no longer binds. No border, no fill of its own, no focus ring — the board
+  *is* the frame. The text is `composerFontSize` (15), the size of the
+  conversation body it belongs to.
 - The **tools** are bare line-drawn glyphs (`ComposerTool`) at
   `composerIconSize` (22) in a `composerIconBox` (28) tap area, `composerIconGap`
   (17) apart — a 45-pixel step from one glyph's centre to the next, which is

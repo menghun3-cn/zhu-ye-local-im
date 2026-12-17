@@ -87,7 +87,7 @@ pastes, moving the click target under the pointer.
 ## Consequences
 
 **The draft grows the composer.** With many files the text lines wrap and the
-history shrinks — `maxLines: 6` scrolls the field rather than pushing the
+history shrinks — `maxLines: 10` scrolls the field rather than pushing the
 history, which is the bound the tray's "never hide the eleventh file" argument
 wanted anyway.
 

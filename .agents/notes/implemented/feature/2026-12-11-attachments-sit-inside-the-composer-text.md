@@ -158,7 +158,7 @@ instead; a future note can revisit it if the need proves real.
   the clipboard carries its sentinels as invisible private-use characters —
   paste strips them, other applications see at worst an empty glyph.
 - The tray's `Wrap` is gone, so many staged attachments now grow the *text*
-  lines instead — `maxLines: 6` scrolls rather than pushing the history, which
+  lines instead — `maxLines: 10` scrolls rather than pushing the history, which
   is the behaviour the tray's "never hide the eleventh file" argument wanted
   anyway.
 - Sending is per-segment: a group message's mentions are parsed per text run,

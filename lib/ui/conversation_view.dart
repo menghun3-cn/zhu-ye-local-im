@@ -1463,8 +1463,11 @@ class _ComposerField extends StatelessWidget {
       listenable: focusNode,
       builder: (context, _) {
         return ConstrainedBox(
-          // The text area's own height: one line's worth of the reference's
-          // 56, and it grows upward from there as more is typed.
+          // A floor, not the height: the field's real size comes from its
+          // line counts below — four lines of draft before anything is
+          // typed, ten where it stops growing and starts scrolling. The 56
+          // stays because it is the reference's measurement and costs
+          // nothing once the field is taller than it.
           constraints: const BoxConstraints(
             minHeight: WeChat.composerFieldHeight,
           ),
@@ -1538,8 +1541,11 @@ class _ComposerField extends StatelessWidget {
                   // draft stays readable and copyable, and this flag is what
                   // the shortcut actions above check before writing.
                   readOnly: !inputEnabled,
-                  minLines: 1,
-                  maxLines: 6,
+                  // Four lines of room before a word is typed, ten before
+                  // the draft scrolls inside the field instead of pushing
+                  // the conversation up.
+                  minLines: 4,
+                  maxLines: 10,
                   // What a soft keyboard's send key reports, and what a test
                   // drives with `TextInputAction.send`. Neither physical Enter
                   // chord reaches it: both are claimed by the [Shortcuts] layer
