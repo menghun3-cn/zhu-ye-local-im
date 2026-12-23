@@ -1,11 +1,67 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:typed_data';
-import 'dart:ui' show Offset, Rect;
+import 'dart:isolate';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:window_manager/window_manager.dart';
 import 'package:ffi/ffi.dart';
 import 'package:image/image.dart' as img;
 import 'package:win32/win32.dart';
+
+const MethodChannel _screenshotUiaChannel = MethodChannel(
+  'local_transfer/screenshot_uia',
+);
+
+const MethodChannel _overlayKeyChannel = MethodChannel(
+  'local_transfer/screenshot_overlay_key',
+);
+
+/// 通过原生样式（去掉 `WS_THICKFRAME`/`WS_MAXIMIZEBOX`/`WS_MINIMIZEBOX`）
+/// 把窗口配置为不可调整大小（标题栏与四周由 `windowManager.setAsFrameless()`
+/// 负责隐藏）。
+///
+/// 不调用 `windowManager.setResizable(false)`：`window_manager` 0.5.2 在
+/// `is_resizable_ == false` 时对顶层 `WM_NCHITTEST` 返回 `HTNOWHERE`。
+/// 原生调用不可用、超时（例如测试未挂载通道）时返回 false，绝不阻塞初始化。
+Future<bool> configureNativeNonResizableWindow(int hwnd) async {
+  if (!Platform.isWindows) return false;
+  try {
+    final ok = await _overlayKeyChannel
+        .invokeMethod<bool>('configureNonResizableWindow', <String, Object?>{
+          'hwnd': hwnd,
+        })
+        .timeout(const Duration(milliseconds: 500));
+    return ok ?? false;
+  } on PlatformException {
+    return false;
+  } on MissingPluginException {
+    return false;
+  } on TimeoutException {
+    return false;
+  }
+}
+
+/// 设置窗口是否从屏幕截图（GDI `BitBlt` 等）中排除。
+///
+/// `WDA_EXCLUDEFROMCAPTURE`（Windows 10 2004+）让遮罩在屏幕上保持可见的同时，
+/// 截屏接口抓不到遮罩本身，因此抓图不再需要先 `hide()` 再 `show()` 遮罩，
+/// 消除选框先消失再出现的闪烁。老系统不支持时返回 false，调用方回退隐藏抓图。
+bool setWindowCaptureExclusion(int hwnd, bool excluded) {
+  if (!Platform.isWindows) return false;
+  if (hwnd <= 0) return false;
+  final handle = _hwnd(hwnd);
+  if (!IsWindow(handle)) return false;
+  try {
+    return SetWindowDisplayAffinity(
+      handle,
+      excluded ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE,
+    ).value;
+  } on WindowsException {
+    return false;
+  }
+}
 
 /// The Win32 facts the screenshot feature needs and no plugin offers.
 ///
@@ -19,9 +75,9 @@ import 'package:win32/win32.dart';
 ///
 /// * [virtualScreen] — `GetSystemMetrics`, which reports the union of every
 ///   monitor, including the ones left of or above the primary.
-/// * [topLevelWindows] / [windowAtPoint] — `EnumWindows`, `WindowFromPoint`
-///   and the visibility/cloak checks that turn a raw handle list into
-///   "windows a person could mean".
+/// * [topLevelWindows] / [windowAtPoint] — `EnumWindows` Z-order and the
+///   visibility/cloak checks that turn a raw handle list into "windows a
+///   person could mean", skipping this overlay's own HWND.
 /// * [captureRect] / [captureWindow] — GDI `BitBlt` and `PrintWindow`, the
 ///   two calls that turn screen or window pixels into a bitmap.
 ///   `PrintWindow` is what makes window-mode capture work on an *occluded*
@@ -110,9 +166,9 @@ final class ForeignWindow {
 /// Every visible top-level window on the desktop that is not ours.
 ///
 /// The filters are the difference between "windows" and "noise": invisible
-/// windows, cloaked UWP hosts, tool windows, and this process's own windows
-/// — the overlay itself must never be a capture candidate, or it would
-/// screenshot itself.
+/// windows, cloaked UWP hosts, tool windows, click-through transparent
+/// windows, disabled windows, and this process's own windows — the overlay
+/// itself must never be a capture candidate, or it would screenshot itself.
 List<ForeignWindow> topLevelWindows() {
   final self = GetCurrentProcessId();
   final found = <ForeignWindow>[];
@@ -121,7 +177,8 @@ List<ForeignWindow> topLevelWindows() {
     _enumWindows((handle) {
       if (!IsWindowVisible(handle)) return true;
       if (_isCloaked(handle)) return true;
-      if (_isToolWindow(handle)) return true;
+      if (_isExcludedByStyle(handle)) return true;
+      if (IsIconic(handle)) return true;
       GetWindowThreadProcessId(handle, procId);
       if (procId.value == self) return true;
       final candidate = _describe(handle, procId.value);
@@ -134,32 +191,88 @@ List<ForeignWindow> topLevelWindows() {
   return found;
 }
 
-/// The top-level window under [point], or null when the desktop itself —
-/// or one of our own windows — is under it.
+/// Z-order 在 [point] 下的最上层窗口。
 ///
-/// `WindowFromPoint` can answer a child control; walking to `GA_ROOT` gives
-/// the window a person would recognise — the dialog, not its button.
+/// 全屏遮罩本身是置顶窗口，若直接用 `WindowFromPoint` 只会命中遮罩自己，再按
+/// 同进程排除后又返回 null。这里改按 `EnumWindows` 的 Z 序遍历候选窗口，跳过
+/// 本进程的窗口。
 ForeignWindow? windowAtPoint(Offset point) {
-  final pt = calloc<POINT>();
-  pt.ref.x = point.dx.round();
-  pt.ref.y = point.dy.round();
+  for (final window in topLevelWindows()) {
+    if (window.bounds.contains(point)) return window;
+  }
+  return null;
+}
+
+/// 鼠标位置 [point]（物理像素）下最适合截取的组件或窗口矩形。
+///
+/// 优先通过原生 UI Automation 找最内层的可见组件边界（例如按钮、输入框、
+/// 面板）；该应用不支持组件级识别时由原生层回退为所在窗口边界。
+///
+/// 返回与异常约定：
+/// * UIA 正常返回有效矩形时返回该矩形；
+/// * UIA 正常返回 `null` 或返回非法尺寸时（确实没找到组件，或命中区域没有
+///   可用窗口），回退到 Dart 层的 Z-order 窗口边界（`windowAtPoint`）；
+/// * 通道抛出 `PlatformException`（例如并发槽已满时的 `UIA_BUSY`、线程创建
+///   失败的 `UIA_THREAD_FAILED` 或通道错误）时会**向上原样抛出异常**，
+///   绝不吞掉异常回退窗口边界。这样调用方（遮罩 `_queryAutoRegion`）能区分
+///   「确认无组件」与「忙/失败」，避免用过期的窗口兜底覆盖更精确的在途结果。
+///
+/// 本函数不内部创建超时 Timer，超时时长与计时器生命周期由调用方（遮罩
+/// State）统一管理并在隐藏/销毁时立即取消。
+Future<Rect?> regionAtPoint(Offset point) async {
+  final result = await _screenshotUiaChannel.invokeMethod<List<dynamic>>(
+    'regionAt',
+    [point.dx, point.dy],
+  );
+  if (result != null && result.length == 4) {
+    final values = <double>[];
+    var allNumeric = true;
+    for (final item in result) {
+      if (item is! num) {
+        allNumeric = false;
+        break;
+      }
+      values.add(item.toDouble());
+    }
+    if (allNumeric) {
+      final rect = Rect.fromLTRB(values[0], values[1], values[2], values[3]);
+      if (rect.isFinite && rect.width >= 4 && rect.height >= 4) return rect;
+    }
+  }
+  return windowAtPoint(point)?.bounds;
+}
+
+/// 禁用窗口的 DWM 过渡动画，避免遮罩淡入/淡出污染屏幕像素。
+void disableWindowTransitions(int hwnd) {
+  final value = calloc<Uint32>()..value = 1;
   try {
-    final hit = WindowFromPoint(pt.ref);
-    if (hit.address == 0) return null;
-    final root = GetAncestor(hit, GA_ROOT);
-    final handle = root.address == 0 ? hit : root;
-    if (!IsWindowVisible(handle) || _isCloaked(handle)) return null;
-    final procId = calloc<Uint32>();
     try {
-      GetWindowThreadProcessId(handle, procId);
-      if (procId.value == GetCurrentProcessId()) return null;
-      return _describe(handle, procId.value);
-    } finally {
-      calloc.free(procId);
+      DwmSetWindowAttribute(
+        _hwnd(hwnd),
+        DWMWA_TRANSITIONS_FORCEDISABLED,
+        value.cast(),
+        sizeOf<DWORD>(),
+      );
+    } on WindowsException {
+      // 老版本 DWM 不支持该属性时退化为隐藏后等待合成。
     }
   } finally {
-    calloc.free(pt);
+    calloc.free(value);
   }
+}
+
+/// 等待桌面合成器完成当前帧，确保隐藏遮罩不再残留在像素里。
+void flushDesktopComposition() {
+  try {
+    DwmFlush();
+  } on WindowsException {
+    // DWM 暂不可用时由调用方的短暂延时兜底。
+  }
+}
+
+/// 同步隐藏当前窗口，避免 `window_manager.hide()` 的异步通道与动画延迟。
+void hideWindowImmediately(int hwnd) {
+  ShowWindow(_hwnd(hwnd), SW_HIDE);
 }
 
 /// Reads [handle]'s bounds and caption into a [ForeignWindow], or null when
@@ -167,19 +280,12 @@ ForeignWindow? windowAtPoint(Offset point) {
 ForeignWindow? _describe(HWND handle, int processId) {
   final rect = calloc<RECT>();
   try {
-    if (!GetWindowRect(handle, rect).value) return null;
-    final width = rect.ref.right - rect.ref.left;
-    final height = rect.ref.bottom - rect.ref.top;
-    if (width <= 0 || height <= 0) return null;
+    final bounds = _windowBounds(handle, rect);
+    if (bounds == null) return null;
     return ForeignWindow(
       hwnd: handle.address,
       title: _windowTitle(handle),
-      bounds: Rect.fromLTWH(
-        rect.ref.left.toDouble(),
-        rect.ref.top.toDouble(),
-        width.toDouble(),
-        height.toDouble(),
-      ),
+      bounds: bounds,
       processId: processId,
     );
   } finally {
@@ -199,12 +305,22 @@ bool _isCloaked(HWND hwnd) {
   }
 }
 
-/// Whether [hwnd] is a tool window: small utility surfaces that are never
-/// what a "capture this window" gesture means.
-bool _isToolWindow(HWND hwnd) {
-  final style = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
-  if (style.error.isError) return false;
-  return (style.value & WS_EX_TOOLWINDOW) != 0;
+/// Whether [hwnd]'s styles exclude it from capture: tool windows, transparent
+/// (click-through) surfaces and disabled windows, matching the native UIA
+/// channel's `FindTopWindowProc` filters.
+bool _isExcludedByStyle(HWND hwnd) {
+  final exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+  if (!exStyle.error.isError) {
+    if ((exStyle.value & WS_EX_TOOLWINDOW) != 0 ||
+        (exStyle.value & WS_EX_TRANSPARENT) != 0) {
+      return true;
+    }
+  }
+  final style = GetWindowLongPtr(hwnd, GWL_STYLE);
+  if (!style.error.isError && (style.value & WS_DISABLED) != 0) {
+    return true;
+  }
+  return false;
 }
 
 /// The window's caption, or empty when it has none or cannot be read.
@@ -236,28 +352,52 @@ Uint8List? captureRect(Rect rect) {
   if (width <= 0 || height <= 0) return null;
   final screen = GetDC(null);
   if (screen.address == 0) return null;
-  final memory = CreateCompatibleDC(screen);
-  final bitmap = CreateCompatibleBitmap(screen, width, height);
-  final old = SelectObject(memory, HGDIOBJ(bitmap));
   try {
-    final copied = BitBlt(
-      memory,
-      0,
-      0,
-      width,
-      height,
-      screen,
-      rect.left.round(),
-      rect.top.round(),
-      SRCCOPY,
-    );
-    if (!copied.value) return null;
-    return _bitmapToPng(memory, bitmap, width, height);
+    final memory = CreateCompatibleDC(screen);
+    if (memory.address == 0) return null;
+    try {
+      final bitmap = CreateCompatibleBitmap(screen, width, height);
+      if (bitmap.address == 0) return null;
+      final old = SelectObject(memory, HGDIOBJ(bitmap));
+      if (old.address == 0) {
+        DeleteObject(HGDIOBJ(bitmap));
+        return null;
+      }
+      try {
+        final copied = BitBlt(
+          memory,
+          0,
+          0,
+          width,
+          height,
+          screen,
+          rect.left.round(),
+          rect.top.round(),
+          SRCCOPY,
+        );
+        if (!copied.value) return null;
+        return _bitmapToPng(memory, bitmap, width, height);
+      } finally {
+        SelectObject(memory, old);
+        DeleteObject(HGDIOBJ(bitmap));
+      }
+    } finally {
+      DeleteDC(memory);
+    }
   } finally {
-    SelectObject(memory, old);
-    DeleteObject(HGDIOBJ(bitmap));
-    DeleteDC(memory);
     ReleaseDC(null, screen);
+  }
+}
+
+Uint8List? _captureRectEntry(Rect rect) => captureRect(rect);
+
+/// 在 worker isolate 执行屏幕区域抓图与 PNG 编码，避免大图编码阻塞遮罩过渡帧。
+Future<Uint8List?> captureRectAsync(Rect rect) async {
+  if (rect.width < 1 || rect.height < 1) return null;
+  try {
+    return await Isolate.run(() => _captureRectEntry(rect));
+  } on Object {
+    return captureRect(rect);
   }
 }
 
@@ -269,34 +409,148 @@ Uint8List? captureRect(Rect rect) {
 /// rect. `PW_RENDERFULLCONTENT` (2) is the flag modern apps need to include
 /// their DirectComposition content; without it `PrintWindow` returns black
 /// for everything drawn that way, which on Windows 10+ is most apps.
+///
+/// 注意：`PrintWindow` 是同步跨进程调用，窗口未响应时可能阻塞当前 isolate。
+/// 在 UI isolate 中请改用 [captureWindowSafe]。
 Uint8List? captureWindow(int hwnd) {
   const renderFullContent = 2; // PW_RENDERFULLCONTENT
   final rect = calloc<RECT>();
   try {
-    if (!GetWindowRect(_hwnd(hwnd), rect).value) return null;
+    final handle = _hwnd(hwnd);
+    if (!IsWindow(handle)) return null;
+    final bounds = _windowBounds(handle, rect);
+    if (bounds == null) return null;
+    if (IsHungAppWindow(handle)) {
+      return captureRect(bounds);
+    }
     final width = rect.ref.right - rect.ref.left;
     final height = rect.ref.bottom - rect.ref.top;
     if (width <= 0 || height <= 0) return null;
     final screen = GetDC(null);
-    final memory = CreateCompatibleDC(screen);
-    final bitmap = CreateCompatibleBitmap(screen, width, height);
-    final old = SelectObject(memory, HGDIOBJ(bitmap));
+    if (screen.address == 0) return null;
     try {
-      final painted = PrintWindow(
-        _hwnd(hwnd),
-        memory,
-        PRINT_WINDOW_FLAGS(renderFullContent),
-      );
-      if (!painted) return null;
-      return _bitmapToPng(memory, bitmap, width, height);
+      final memory = CreateCompatibleDC(screen);
+      if (memory.address == 0) return null;
+      try {
+        final bitmap = CreateCompatibleBitmap(screen, width, height);
+        if (bitmap.address == 0) return null;
+        final old = SelectObject(memory, HGDIOBJ(bitmap));
+        if (old.address == 0) {
+          DeleteObject(HGDIOBJ(bitmap));
+          return null;
+        }
+        try {
+          final painted = PrintWindow(
+            handle,
+            memory,
+            PRINT_WINDOW_FLAGS(renderFullContent),
+          );
+          if (painted) {
+            final png = _bitmapToPng(memory, bitmap, width, height);
+            if (png != null) return png;
+          }
+        } finally {
+          SelectObject(memory, old);
+          DeleteObject(HGDIOBJ(bitmap));
+        }
+      } finally {
+        DeleteDC(memory);
+      }
     } finally {
-      SelectObject(memory, old);
-      DeleteObject(HGDIOBJ(bitmap));
-      DeleteDC(memory);
       ReleaseDC(null, screen);
     }
+    // `PrintWindow` 失败或返回空图像时，回退抓取屏幕上该窗口所在区域。
+    return captureRect(bounds);
   } finally {
     calloc.free(rect);
+  }
+}
+
+Rect? _windowBounds(HWND handle, Pointer<RECT> rect) {
+  // DWMWA_EXTENDED_FRAME_BOUNDS excludes the invisible DWM shadow border so
+  // window-mode bounds match native UIA window bounds.
+  try {
+    DwmGetWindowAttribute(
+      handle,
+      DWMWA_EXTENDED_FRAME_BOUNDS,
+      rect.cast(),
+      sizeOf<RECT>(),
+    );
+    final dwmWidth = rect.ref.right - rect.ref.left;
+    final dwmHeight = rect.ref.bottom - rect.ref.top;
+    if (dwmWidth > 0 && dwmHeight > 0) {
+      return Rect.fromLTWH(
+        rect.ref.left.toDouble(),
+        rect.ref.top.toDouble(),
+        dwmWidth.toDouble(),
+        dwmHeight.toDouble(),
+      );
+    }
+  } on WindowsException {
+    // Fall back to GetWindowRect below.
+  }
+  if (!GetWindowRect(handle, rect).value) return null;
+  final width = rect.ref.right - rect.ref.left;
+  final height = rect.ref.bottom - rect.ref.top;
+  if (width <= 0 || height <= 0) return null;
+  return Rect.fromLTWH(
+    rect.ref.left.toDouble(),
+    rect.ref.top.toDouble(),
+    width.toDouble(),
+    height.toDouble(),
+  );
+}
+
+/// 安全地抓取窗口 [hwnd]，保证 UI isolate 不被无响应窗口卡死。
+///
+/// `PrintWindow` 会同步向目标窗口发送绘制消息：若目标进程消息泵卡死，
+/// 在 UI isolate 直接调用 `PrintWindow`（甚至 `Future.timeout` 包裹同步
+/// 调用）都无法解除阻塞。因此这里：
+///
+/// 1. 在主 isolate 先用微秒级的 `IsWindow` / `IsHungAppWindow` 快速预检；
+///    窗口已销毁或已被系统标记为挂起时直接跳过 `PrintWindow`。
+/// 2. 否则通过 [Isolate.run] 在独立 worker isolate 执行 [captureWindow]
+///    （内部只做 Win32 FFI 与纯 Dart `image` PNG 编码，不依赖 `windowManager`
+///    或 `dart:ui` 平台通道，可在任意 isolate 运行）。
+/// 3. 若 worker 超过 [timeout] 未返回或返回 `null`，主 isolate 立即回退
+///    `captureRect` 抓取 [fallbackBounds]（未传入时读取窗口当前屏幕矩形）。
+///    注意 `Isolate.run` 超时不取消底层 worker：极少数卡死场景下该 worker
+///    isolate 会残留至 `PrintWindow` 自行返回，但不会阻塞 UI。
+Future<Uint8List?> captureWindowSafe(
+  int hwnd, {
+  Rect? fallbackBounds,
+  Duration timeout = const Duration(milliseconds: 500),
+}) async {
+  final handle = _hwnd(hwnd);
+  Rect? resolveFallbackBounds() {
+    if (fallbackBounds != null && !fallbackBounds.isEmpty) {
+      return fallbackBounds;
+    }
+    if (!IsWindow(handle)) return null;
+    final rect = calloc<RECT>();
+    try {
+      return _windowBounds(handle, rect);
+    } finally {
+      calloc.free(rect);
+    }
+  }
+
+  Uint8List? fallback() {
+    final bounds = resolveFallbackBounds();
+    if (bounds == null || bounds.width <= 0 || bounds.height <= 0) return null;
+    return captureRect(bounds);
+  }
+
+  if (!IsWindow(handle) || IsHungAppWindow(handle)) {
+    return fallback();
+  }
+
+  try {
+    final png = await Isolate.run<Uint8List?>(() => captureWindow(hwnd))
+        .timeout(timeout, onTimeout: () => null);
+    return png ?? fallback();
+  } on Object {
+    return fallback();
   }
 }
 
@@ -353,58 +607,97 @@ Uint8List? _bitmapToPng(HDC memory, HBITMAP bitmap, int width, int height) {
   }
 }
 
-/// Writes [png] to the clipboard as `CF_DIB`.
+/// Builds a bottom-up 32-bit `CF_DIB` byte buffer from PNG bytes.
 ///
-/// `CF_DIB` rather than the newer `PNG` clipboard format because every app
-/// that pastes images — Notepad, Paint, browsers, chat clients — reads DIB,
-/// and PNG support is patchy. The DIB is the same BITMAPINFOHEADER-plus-
-/// pixels layout `_bitmapToPng` reads back, built by hand: header, then
-/// bottom-up BGRA rows.
-bool copyToClipboard(Uint8List png) {
-  final decoded = img.decodePng(png);
-  if (decoded == null) return false;
+/// Pure Dart and free of Win32 handles so it can run inside [Isolate.run]
+/// without blocking the UI isolate. Uses bulk row copies instead of per-pixel
+/// `getPixel` calls.
+@visibleForTesting
+Uint8List? encodeDibForClipboard(List<int> png) {
+  final decoded = img.decodePng(Uint8List.fromList(png));
+  if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+    return null;
+  }
   final width = decoded.width;
   final height = decoded.height;
-  final rowSize = (width * 4 + 3) & ~3; // rows are 4-byte aligned
+  final source = decoded.numChannels == 4 && decoded.format == img.Format.uint8
+      ? decoded
+      : decoded.convert(numChannels: 4, format: img.Format.uint8, alpha: 255);
+  final rgba = source.toUint8List();
+  final rowBytes = width * 4;
+  final rowSize = (rowBytes + 3) & ~3;
   final pixelBytes = rowSize * height;
-  final dib = calloc<Uint8>(40 + pixelBytes);
+  final dib = Uint8List(40 + pixelBytes);
+  final view = ByteData.sublistView(dib);
+  view.setUint32(0, 40, Endian.little); // biSize
+  view.setInt32(4, width, Endian.little);
+  view.setInt32(8, height, Endian.little); // positive: bottom-up
+  view.setUint16(12, 1, Endian.little); // biPlanes
+  view.setUint16(14, 32, Endian.little); // biBitCount
+  view.setUint32(16, 0, Endian.little); // BI_RGB
+  view.setUint32(20, pixelBytes, Endian.little); // biSizeImage
+
+  // DIB rows are bottom-up BGRA with alpha forced opaque.
+  for (var y = 0; y < height; y++) {
+    var src = y * rowBytes;
+    var dst = 40 + (height - 1 - y) * rowSize;
+    final rowEnd = dst + rowBytes;
+    while (dst < rowEnd) {
+      dib[dst] = rgba[src + 2];
+      dib[dst + 1] = rgba[src + 1];
+      dib[dst + 2] = rgba[src];
+      dib[dst + 3] = 0xFF;
+      src += 4;
+      dst += 4;
+    }
+  }
+  return dib;
+}
+
+Uint8List? _encodeDibEntry(Uint8List png) => encodeDibForClipboard(png);
+
+/// Writes the image in [png] to the clipboard asynchronously.
+///
+/// PNG decoding and `CF_DIB` packing run in a worker isolate via [Isolate.run]
+/// so a multi-megapixel screenshot never stalls the overlay's frozen preview
+/// frame on the UI isolate. Only `OpenClipboard`/`SetClipboardData` run on the
+/// calling thread.
+Future<bool> copyToClipboardAsync(Uint8List png) async {
   try {
-    final view = dib.asTypedList(40 + pixelBytes);
-    void put32(int offset, int value) {
-      view[offset] = value & 0xFF;
-      view[offset + 1] = (value >> 8) & 0xFF;
-      view[offset + 2] = (value >> 16) & 0xFF;
-      view[offset + 3] = (value >> 24) & 0xFF;
-    }
+    final dib = await Isolate.run(() => _encodeDibEntry(png));
+    if (dib == null) return false;
+    return _writeDibToClipboard(dib);
+  } on Object {
+    return false;
+  }
+}
 
-    put32(0, 40); // biSize
-    put32(4, width);
-    put32(8, height); // positive: bottom-up
-    view[12] = 1; // biPlanes
-    view[13] = 0;
-    view[14] = 32; // biBitCount
-    view[15] = 0;
-    put32(16, 0); // biCompression = BI_RGB
-    put32(20, pixelBytes); // biSizeImage
-    // biXPelsPerMeter / biYPelsPerMeter / biClrUsed / biClrImportant stay 0.
+/// Synchronous clipboard write kept for non-overlay callers (history/pin
+/// menus, where no full-screen frozen preview frame is being presented).
+bool copyToClipboard(Uint8List png) {
+  final dib = encodeDibForClipboard(png);
+  if (dib == null) return false;
+  return _writeDibToClipboard(dib);
+}
 
-    for (var y = 0; y < height; y++) {
-      // DIB rows run bottom-up; the source image runs top-down.
-      final srcY = height - 1 - y;
-      for (var x = 0; x < width; x++) {
-        final src = decoded.getPixel(x, srcY);
-        final dst = 40 + y * rowSize + x * 4;
-        view[dst] = src.b.toInt();
-        view[dst + 1] = src.g.toInt();
-        view[dst + 2] = src.r.toInt();
-        view[dst + 3] = 0xFF;
+bool _writeDibToClipboard(Uint8List view) {
+  final length = view.lengthInBytes;
+  final dib = calloc<Uint8>(length);
+  try {
+    dib.asTypedList(length).setAll(0, view);
+    var clipboardOpened = false;
+    // 其他进程瞬时占用剪贴板（如监听剪贴板的工具）很常见，最多重试 4 次。
+    for (var attempt = 0; attempt < 4; attempt++) {
+      if (OpenClipboard(null).value) {
+        clipboardOpened = true;
+        break;
       }
+      if (attempt < 3) Sleep(25);
     }
-
-    if (!OpenClipboard(null).value) return false;
+    if (!clipboardOpened) return false;
     try {
       if (!EmptyClipboard().value) return false;
-      final allocated = GlobalAlloc(GMEM_MOVEABLE, 40 + pixelBytes);
+      final allocated = GlobalAlloc(GMEM_MOVEABLE, length);
       if (!allocated.value.isValid) return false;
       final locked = GlobalLock(allocated.value);
       if (locked.value.address == 0) {
@@ -412,7 +705,7 @@ bool copyToClipboard(Uint8List png) {
         return false;
       }
       try {
-        locked.value.cast<Uint8>().asTypedList(40 + pixelBytes).setAll(0, view);
+        locked.value.cast<Uint8>().asTypedList(length).setAll(0, view);
       } finally {
         GlobalUnlock(allocated.value);
       }
@@ -430,37 +723,265 @@ bool copyToClipboard(Uint8List png) {
   }
 }
 
-/// Sets or clears click-through on [hwnd].
+/// Closes a screenshot child window by posting `WM_CLOSE` on the Win32
+/// thread's message queue after clearing `preventClose`.
 ///
-/// `WS_EX_TRANSPARENT` alone is not enough for a top-level window — hit
-/// testing only honours it together with `WS_EX_LAYERED`, and a layered
-/// window with no alpha set would paint nothing, so the alpha is pinned to
-/// fully opaque. This is the same trio every "click-through overlay" recipe
-/// ends at; `window_manager`'s `setIgnoreMouseEvents` cannot do it because
-/// it only toggles the transparent bit and leaves the window unpaintable.
+/// Never call `windowManager.destroy()` from a child window: `window_manager`
+/// implements it as `PostQuitMessage(0)`, which quits the shared Win32 main
+/// thread loop and terminates the whole app. `WM_CLOSE` goes through
+/// `DefWindowProc` → `DestroyWindow` → `FlutterWindow::OnDestroy`, cleanly
+/// tearing down only this child engine and removing its `getAll` entry.
+/// (`windowManager.close()` posts `WM_SYSCOMMAND/SC_CLOSE` and is used as the
+/// fallback when `PostMessage` fails, e.g. fake handles in widget tests.)
+Future<void> closeScreenshotChildWindow() async {
+  try {
+    await windowManager.ensureInitialized();
+    await windowManager.setPreventClose(false);
+  } on Object {
+    // Channel teardown already in progress; still post WM_CLOSE below.
+  }
+  if (!Platform.isWindows) {
+    try {
+      await windowManager.close();
+    } on Object {
+      // Already closed.
+    }
+    return;
+  }
+  try {
+    final id = await windowManager.getId();
+    if (id <= 0) return;
+    final handle = _hwnd(id);
+    final root = GetAncestor(handle, GA_ROOT);
+    final target = root.address != 0 ? root : handle;
+    final posted = PostMessage(target, WM_CLOSE, WPARAM(0), LPARAM(0));
+    if (posted.value) return;
+  } on Object {
+    // Fall through to windowManager.close() below.
+  }
+  try {
+    await windowManager.close();
+  } on Object {
+    // Already closed.
+  }
+}
 
-/// Finds a visible top-level window whose title is exactly [title], or null.
-///
-/// How a pin window finds its own HWND: every pin is an engine in the same
-/// process, so the process id cannot tell them apart — but each one sets a
-/// unique title, and the title is the one handle Windows gives us.
-int? hwndForTitle(String title) {
-  final needle = title.toLowerCase();
-  final found = <int>[];
-  _enumWindows((handle) {
-    if (!IsWindowVisible(handle)) return true;
-    final text = _windowTitle(handle);
-    if (text.toLowerCase() == needle) found.add(handle.address);
-    return true;
-  });
-  return found.isEmpty ? null : found.first;
+typedef _EnumMonitorsNative = Int32 Function(
+  Pointer hMonitor,
+  Pointer hdc,
+  Pointer rect,
+  IntPtr lParam,
+);
+typedef _EnumMonitorsDart = int Function(
+  Pointer hMonitor,
+  Pointer hdc,
+  Pointer rect,
+  int lParam,
+);
+
+final _enumDisplayMonitorsPtr = DynamicLibrary.open(
+  'user32.dll',
+).lookupFunction<_EnumMonitorsNative, _EnumMonitorsDart>('EnumDisplayMonitors');
+
+/// 读取当前系统所有显示器的物理边界与有效 DPR（按 `EnumDisplayMonitors` 枚举），
+/// 供旧版无 `v:2` 标记的钉图记录按各自所在显示器缩放一次性迁移。
+List<({Rect physicalBounds, double dpr})> monitorDpiScales() {
+  if (!Platform.isWindows) return const [];
+  final monitors = <({Rect physicalBounds, double dpr})>[];
+  // Pointer.fromFunction requires a static/top-level trampoline; collect into
+  // this top-level list for the duration of the synchronous call.
+  _monitorScaleSink = monitors;
+  try {
+    _enumDisplayMonitorsPtr(
+      Pointer.fromFunction<_EnumMonitorsNative>(_enumMonitorsProc, 1),
+      nullptr,
+      nullptr,
+      0,
+    );
+  } finally {
+    _monitorScaleSink = null;
+  }
+  return monitors;
+}
+
+List<({Rect physicalBounds, double dpr})>? _monitorScaleSink;
+
+int _enumMonitorsProc(Pointer hMonitor, Pointer hdc, Pointer rect, int lParam) {
+  final sink = _monitorScaleSink;
+  if (sink == null) return 0;
+  final info = calloc<MONITORINFO>();
+  final dpiX = calloc<Uint32>();
+  final dpiY = calloc<Uint32>();
+  try {
+    // 异常绝不能穿过 Dart FFI 回调边界抛回原生 EnumDisplayMonitors。
+    info.ref.cbSize = sizeOf<MONITORINFO>();
+    if (!GetMonitorInfo(HMONITOR(hMonitor), info)) return 1;
+    var dpr = 1.0;
+    try {
+      GetDpiForMonitor(HMONITOR(hMonitor), MDT_EFFECTIVE_DPI, dpiX, dpiY);
+      if (dpiX.value > 0) dpr = dpiX.value / 96.0;
+    } on Object {
+      // 旧系统无 shcore.dll 导出或受限上下文：保持 1.0。
+    }
+    final bounds = Rect.fromLTRB(
+      info.ref.rcMonitor.left.toDouble(),
+      info.ref.rcMonitor.top.toDouble(),
+      info.ref.rcMonitor.right.toDouble(),
+      info.ref.rcMonitor.bottom.toDouble(),
+    );
+    sink.add((physicalBounds: bounds, dpr: dpr));
+    return 1;
+  } on Object {
+    return 1;
+  } finally {
+    calloc.free(info);
+    calloc.free(dpiX);
+    calloc.free(dpiY);
+  }
+}
+
+/// 旧版未标记 `v:2` 的钉图记录保存的是逻辑像素坐标与尺寸。按记录左上角
+/// `(logicalX, logicalY)` 找到所在显示器（`EnumDisplayMonitors` 逻辑边界），
+/// 返回该显示器自身的 DPR，解决多显示器不同缩放（混合 DPI）下统一乘主屏
+/// DPR 导致的尺寸与位置错误。不在任何显示器内时回退到逻辑中心最近的显示器。
+double? legacyPinDprAt(double logicalX, double logicalY) {
+  if (!logicalX.isFinite || !logicalY.isFinite) return null;
+  final monitors = monitorDpiScales();
+  double? bestDpr;
+  var bestDistance = double.infinity;
+  for (final monitor in monitors) {
+    final dpr = monitor.dpr;
+    if (!dpr.isFinite || dpr <= 0) continue;
+    final b = monitor.physicalBounds;
+    final logicalLeft = b.left / dpr;
+    final logicalTop = b.top / dpr;
+    final logicalRight = b.right / dpr;
+    final logicalBottom = b.bottom / dpr;
+    if (logicalX >= logicalLeft &&
+        logicalX < logicalRight &&
+        logicalY >= logicalTop &&
+        logicalY < logicalBottom) {
+      return dpr;
+    }
+    final centerX = (logicalLeft + logicalRight) / 2;
+    final centerY = (logicalTop + logicalBottom) / 2;
+    final dx = centerX - logicalX;
+    final dy = centerY - logicalY;
+    final distance = dx * dx + dy * dy;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestDpr = dpr;
+    }
+  }
+  return bestDpr;
+}
+
+/// 仅在当前 Windows 会话存在多台不同 DPR 的显示器（混合 DPI）时返回
+/// [legacyPinDprAt] 解析器；单显示器或所有显示器 DPR 相同时返回 `null`，
+/// 让 [PinStore.pins] 直接使用调用方传入的窗口当前 `devicePixelRatio`。
+double? Function(double x, double y)? legacyPinDprResolver() {
+  if (!Platform.isWindows) return null;
+  List<({Rect physicalBounds, double dpr})> scales;
+  try {
+    scales = monitorDpiScales();
+  } on Object {
+    return null;
+  }
+  if (scales.isEmpty) return null;
+  final firstDpr = scales.first.dpr;
+  final hasMixedDpi = scales.any((m) => (m.dpr - firstDpr).abs() > 0.001);
+  return hasMixedDpi ? legacyPinDprAt : null;
 }
 
 /// An int window handle as the [HWND] the win32 bindings expect.
 HWND _hwnd(int hwnd) => HWND(Pointer.fromAddress(hwnd));
 
+/// 读取窗口在屏幕上的物理像素外框（`GetWindowRect`），窗口已销毁时返回 null。
+Rect? physicalWindowRect(int hwnd) {
+  final handle = _hwnd(hwnd);
+  if (!IsWindow(handle)) return null;
+  final rect = calloc<RECT>();
+  try {
+    if (!GetWindowRect(handle, rect).value) return null;
+    return Rect.fromLTWH(
+      rect.ref.left.toDouble(),
+      rect.ref.top.toDouble(),
+      (rect.ref.right - rect.ref.left).toDouble(),
+      (rect.ref.bottom - rect.ref.top).toDouble(),
+    );
+  } finally {
+    calloc.free(rect);
+  }
+}
+
+/// 窗口当前所在显示器的物理像素与逻辑像素比例（DPI / 96）。
+double? windowDpiScale(int hwnd) {
+  final handle = _hwnd(hwnd);
+  if (!IsWindow(handle)) return null;
+  return GetDpiForWindow(handle) / 96.0;
+}
+
+/// 用 Win32 原生物理像素一次设置窗口位置、外框尺寸与置顶状态。
+///
+/// `window_manager` 的 `setBounds` 内部调用 `SetWindowPos(hwnd, HWND_TOP, ...)`
+/// 且不传 `SWP_NOZORDER`，会把窗口移出 `WS_EX_TOPMOST` 组导致置顶丢失；
+/// 且按调用时的 `devicePixelRatio` 换算，跨 DPI 显示器移动后会被
+/// `WM_DPICHANGED` 的默认建议矩形二次缩放。这里直接传物理像素并按需要
+/// 指定 `HWND_TOPMOST` 或 `HWND_NOTOPMOST`，在窗口显示后及 DPI 变化后
+/// 调用即可把边框尺寸严格锁定为原始物理像素（含边框外框）。
+void setPhysicalWindowRect(
+  int hwnd, {
+  required double left,
+  required double top,
+  required double width,
+  required double height,
+  required bool alwaysOnTop,
+  bool show = true,
+  bool activate = true,
+}) {
+  final handle = _hwnd(hwnd);
+  if (!IsWindow(handle)) return;
+  // SWP_NOSENDCHANGING 之外的默认标志：show=false 时只改位置/尺寸/Z 序，
+  // 不携带 SWP_SHOWWINDOW，窗口在隐藏状态下也能先完成物理外框校准。
+  var flags = 0x0000;
+  if (show) flags |= 0x0040; // SWP_SHOWWINDOW
+  if (!activate) flags |= 0x0010; // SWP_NOACTIVATE
+  SetWindowPos(
+    handle,
+    HWND(Pointer.fromAddress(alwaysOnTop ? -1 : -2)),
+    left.round(),
+    top.round(),
+    width.round(),
+    height.round(),
+    SET_WINDOW_POS_FLAGS(flags),
+  );
+}
+
+/// 显示窗口但不激活（`SW_SHOWNOACTIVATE`），用于非 WDA 回退路径定格帧无焦点抢占上屏。
+void showWindowNoActivate(int hwnd) {
+  if (!Platform.isWindows || hwnd <= 0) return;
+  final handle = _hwnd(hwnd);
+  if (!IsWindow(handle)) return;
+  ShowWindow(handle, SHOW_WINDOW_CMD(4)); // SW_SHOWNOACTIVATE
+}
+
+/// 系统双击最大间隔（毫秒）；非 Windows 或读取失败时回退 500ms（Win32 默认）。
+int systemDoubleClickTimeMs() {
+  if (!Platform.isWindows) return 500;
+  try {
+    final ms = GetDoubleClickTime();
+    return ms > 0 ? ms : 500;
+  } on Object {
+    return 500;
+  }
+}
+
+/// 设置窗口鼠标穿透（`WS_EX_TRANSPARENT | WS_EX_LAYERED`）。
+///
+/// 进入穿透时置位扩展样式并强制刷新框架，退出穿透时清除并恢复 255 不透明度。
 void setClickThrough(int hwnd, bool enabled) {
   final handle = _hwnd(hwnd);
+  if (!IsWindow(handle)) return;
   final current = GetWindowLongPtr(handle, GWL_EXSTYLE);
   if (current.error.isError) return;
   var style = current.value;

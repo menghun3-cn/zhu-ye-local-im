@@ -7,6 +7,7 @@
 
 #include "flutter_window.h"
 #include "host_shell.h"
+#include "screenshot_overlay_key.h"
 #include "utils.h"
 
 // The flag that says this start is the last step of an update: a newer build
@@ -73,6 +74,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {
+    if (screenshot_overlay_key::HandleBeforeTranslate(msg)) {
+      continue;
+    }
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }

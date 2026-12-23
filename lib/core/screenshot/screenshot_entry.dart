@@ -1,3 +1,7 @@
+library;
+
+import 'screenshot_index.dart';
+
 /// One image in the screenshot history.
 ///
 /// The entry is the *index* record; the pixels live in a PNG file beside it,
@@ -54,6 +58,9 @@ final class ScreenshotEntry {
     final created = DateTime.tryParse(at);
     if (created == null) {
       throw FormatException('"at" is not an ISO-8601 timestamp: "$at"');
+    }
+    if (!isSafeImageFileName(file)) {
+      throw FormatException('invalid screenshot file name: "$file"');
     }
     return ScreenshotEntry(
       id: id,

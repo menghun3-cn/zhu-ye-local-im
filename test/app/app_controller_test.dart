@@ -3865,4 +3865,248 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 2)));
   });
+
+  group('screenshot settings', () {
+    test('并发 setScreenshotHotkey 串行落盘且参数校验走异步 ArgumentError', () async {
+      final store = _ControlledProfileStore();
+      final device = await startDevice(
+        MemoryBeaconHub().a,
+        'Alice',
+        store: store,
+      );
+      final controller = device.controller;
+
+      await expectLater(
+        controller.setScreenshotHotkey('Alt+Shift+Q'),
+        throwsA(isA<ArgumentError>()),
+      );
+      await expectLater(
+        controller.setScreenshotHotkey('f01'),
+        throwsA(isA<ArgumentError>()),
+      );
+      await expectLater(
+        controller.setScreenshotHotkey('win+d'),
+        throwsA(isA<ArgumentError>()),
+      );
+      // 过滤掉 controller.start() 初次落盘的记录，只观察后续改键写入。
+      store.startedHotkeys.clear();
+      store.completedHotkeys.clear();
+      store.maxActiveSaves = 0;
+      expect(store.startedHotkeys, isEmpty);
+      expect(controller.screenshotHotkey, defaultScreenshotHotkey);
+
+      final firstStarted = Completer<void>();
+      final releaseFirst = Completer<void>();
+      store.beforeWrite = (profile) async {
+        if (profile['screenshotHotkey'] == 'ctrl+shift+f' &&
+            !firstStarted.isCompleted) {
+          firstStarted.complete();
+          await releaseFirst.future;
+        }
+      };
+
+      final first = controller.setScreenshotHotkey('ctrl+shift+f');
+      final second = controller.setScreenshotHotkey('ctrl+shift+g');
+      await firstStarted.future;
+
+      // 第一次写盘被人为阻塞时，第二次绝不能并发进入 store.save，
+      // 内存当前值仍是先写入的 F（由串行队列保证先后顺序）。
+      expect(controller.screenshotHotkey, 'ctrl+shift+f');
+      expect(store.maxActiveSaves, 1);
+      expect(store.completedHotkeys, isEmpty);
+
+      releaseFirst.complete();
+      await Future.wait([first, second]);
+      store.beforeWrite = null;
+
+      expect(store.maxActiveSaves, 1);
+      expect(store.completedHotkeys, ['ctrl+shift+f', 'ctrl+shift+g']);
+      expect(controller.screenshotHotkey, 'ctrl+shift+g');
+      expect(_storedHotkey(await store.load()), 'ctrl+shift+g');
+    });
+
+    test('第一次改键延迟写盘失败后回滚并 notify，第二次仍生效且内存与磁盘一致', () async {
+      final store = _ControlledProfileStore();
+      final device = await startDevice(
+        MemoryBeaconHub().a,
+        'Alice',
+        store: store,
+      );
+      final controller = device.controller;
+      final notifiedValues = <String>[];
+      final subscription = controller.changes.listen((_) {
+        notifiedValues.add(controller.screenshotHotkey);
+      });
+      addTearDown(subscription.cancel);
+
+      final firstStarted = Completer<void>();
+      final releaseFirst = Completer<void>();
+      store.beforeWrite = (profile) async {
+        if (profile['screenshotHotkey'] == 'ctrl+shift+f') {
+          firstStarted.complete();
+          await releaseFirst.future;
+        }
+      };
+      store.failProfile = (profile) =>
+          profile['screenshotHotkey'] == 'ctrl+shift+f';
+
+      final first = controller.setScreenshotHotkey('ctrl+shift+f');
+      final second = controller.setScreenshotHotkey('ctrl+shift+g');
+      await firstStarted.future;
+      expect(store.maxActiveSaves, 1);
+      releaseFirst.complete();
+
+      await expectLater(first, throwsA(isA<FileSystemException>()));
+      // 第一次失败回滚与第二次成功提交都会触发 notify（_changes 为异步广播流，
+      // 投递时内存已是最终的 G；单次失败无后续写入时回滚 notify 恢复旧键 A
+      // 由下方专项用例验证）。
+      await Future<void>.delayed(Duration.zero);
+      expect(notifiedValues, isNotEmpty);
+      await second;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.screenshotHotkey, 'ctrl+shift+g');
+      expect(_storedHotkey(await store.load()), 'ctrl+shift+g');
+      expect(store.completedHotkeys, isNot(contains('ctrl+shift+f')));
+      expect(store.completedHotkeys.last, 'ctrl+shift+g');
+      expect(notifiedValues.last, 'ctrl+shift+g');
+    });
+
+    test('改键与总开关回滚时也触发 notify，使宿主把原生热键恢复为旧值', () async {
+      final store = _ControlledProfileStore();
+      final device = await startDevice(
+        MemoryBeaconHub().a,
+        'Alice',
+        store: store,
+      );
+      final controller = device.controller;
+      final transientValues = <String>[];
+      final nativeSnapshots = <String>[];
+      store.beforeWrite = (profile) async {
+        transientValues.add(
+          '${profile['screenshotEnabled']}:${profile['screenshotHotkey']}',
+        );
+      };
+      // 模拟宿主订阅 controller.changes 并把当前内存热键同步到系统。
+      final subscription = controller.changes.listen((_) {
+        nativeSnapshots.add(
+          '${controller.screenshotEnabled}:${controller.screenshotHotkey}',
+        );
+      });
+      addTearDown(subscription.cancel);
+
+      store.failProfile = (profile) =>
+          profile['screenshotHotkey'] == 'ctrl+shift+f';
+      await expectLater(
+        controller.setScreenshotHotkey('ctrl+shift+f'),
+        throwsA(isA<FileSystemException>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.screenshotHotkey, defaultScreenshotHotkey);
+      // store.save 期间内存曾瞬时变为 F，失败回滚后通过 notify 让宿主恢复为 A。
+      expect(transientValues, ['true:ctrl+shift+f']);
+      expect(nativeSnapshots, ['true:$defaultScreenshotHotkey']);
+
+      transientValues.clear();
+      nativeSnapshots.clear();
+      store.failProfile = (profile) => profile['screenshotEnabled'] == false;
+      await expectLater(
+        controller.setScreenshotEnabled(false),
+        throwsA(isA<FileSystemException>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.screenshotEnabled, isTrue);
+      expect(transientValues, ['false:$defaultScreenshotHotkey']);
+      expect(nativeSnapshots, ['true:$defaultScreenshotHotkey']);
+    });
+
+    test('saveLocalProfile 在首个 await 前快照 JSON，后一次内存修改不污染前一次写盘', () async {
+      final inner = MemoryProfileStore();
+      final identity = await OwnerIdentity.generate();
+      final profile = DeviceProfile(
+        self: identity.fingerprint,
+        alias: 'Alice',
+        platform: DevicePlatform.windows,
+      )..screenshotHotkey = 'ctrl+shift+f';
+      final local = LocalProfile(identity: identity, profile: profile);
+      final slowStore = _DelayedFirstSaveStore(inner);
+
+      final firstSave = saveLocalProfile(local, slowStore);
+      // profileJson 在 saveLocalProfile 首个 await 前已同步快照，随后即使内存
+      // 在 exportSeed 微任务完成、store.save 被调用之前就发生修改也不会污染快照。
+      local.profile.screenshotHotkey = 'ctrl+shift+g';
+      await slowStore.enteredStoreSave.future;
+      slowStore.releaseFirstSave.complete();
+      await firstSave;
+      await saveLocalProfile(local, inner);
+
+      // 第一次 store.save 收到的 JSON 必须是快照 F，而不是被后续修改污染的 G。
+      expect(_storedHotkey(slowStore.firstSaved), 'ctrl+shift+f');
+      expect(_storedHotkey(await inner.load()), 'ctrl+shift+g');
+    });
+  });
+}
+
+final class _ControlledProfileStore implements ProfileStore {
+  final _inner = MemoryProfileStore();
+  final startedHotkeys = <String>[];
+  final completedHotkeys = <String>[];
+  int activeSaves = 0;
+  int maxActiveSaves = 0;
+
+  bool Function(Map<String, Object?> profile)? failProfile;
+  Future<void> Function(Map<String, Object?> profile)? beforeWrite;
+
+  @override
+  Future<Map<String, Object?>?> load() => _inner.load();
+
+  @override
+  Future<void> save(Map<String, Object?> json) async {
+    final profile = Map<String, Object?>.from(json['profile']! as Map);
+    final hotkey = profile['screenshotHotkey']! as String;
+    startedHotkeys.add(hotkey);
+    activeSaves++;
+    if (activeSaves > maxActiveSaves) maxActiveSaves = activeSaves;
+    try {
+      final hook = beforeWrite;
+      if (hook != null) await hook(profile);
+      final shouldFail = failProfile?.call(profile) ?? false;
+      if (shouldFail) {
+        throw const FileSystemException('simulated disk full');
+      }
+      await _inner.save(json);
+      completedHotkeys.add(hotkey);
+    } finally {
+      activeSaves--;
+    }
+  }
+}
+
+String? _storedHotkey(Map<String, Object?>? json) {
+  final profile = json?['profile'] as Map?;
+  return profile?['screenshotHotkey'] as String?;
+}
+
+final class _DelayedFirstSaveStore implements ProfileStore {
+  _DelayedFirstSaveStore(this._inner);
+
+  final ProfileStore _inner;
+  Map<String, Object?>? firstSaved;
+  final enteredStoreSave = Completer<void>();
+  final releaseFirstSave = Completer<void>();
+  var _calls = 0;
+
+  @override
+  Future<Map<String, Object?>?> load() => _inner.load();
+
+  @override
+  Future<void> save(Map<String, Object?> json) async {
+    _calls++;
+    if (_calls == 1) {
+      enteredStoreSave.complete();
+      await releaseFirstSave.future;
+      firstSaved = Map<String, Object?>.from(json);
+    }
+    await _inner.save(json);
+  }
 }

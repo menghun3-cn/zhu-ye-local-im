@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -6,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../../core/core.dart';
+import '../native/win_desktop.dart';
 import '../screenshot_window.dart';
 
 /// One annotation stroke, in image-pixel coordinates.
@@ -85,6 +87,7 @@ class _AnnotationEditorState extends State<AnnotationEditor> {
 
   Future<void> _enter() async {
     await windowManager.ensureInitialized();
+    await windowManager.setPreventClose(false);
     final args = widget.args;
     _pinStore = args.pinPath == null ? null : PinStore(args.pinPath!);
     if (_pinStore != null) _pinStore!.reload();
@@ -109,7 +112,7 @@ class _AnnotationEditorState extends State<AnnotationEditor> {
       if (_entry != null) _targetPath = _entry!.pathIn(_library!.directory);
     }
     if (_targetPath == null) {
-      await windowManager.destroy();
+      await closeScreenshotChildWindow();
       return;
     }
     _png = await File(_targetPath!).readAsBytes();
@@ -320,14 +323,29 @@ class _AnnotationEditorState extends State<AnnotationEditor> {
     rendered.dispose();
     picture.dispose();
     if (data == null) return;
-    await File(target).writeAsBytes(
+    final bytes = Uint8List.fromList(
       data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-      flush: true,
     );
-    if (_pinRecord != null && _pinStore != null) {
-      await _pinStore!.update(_pinRecord!);
+    // 只原子替换像素，绝不拿打开编辑器时的旧 _pinRecord 快照回写几何与
+    // 置顶状态（编辑期间用户可能已拖动钉图或切换置顶）。钉图窗口获焦时会
+    // 自动重新读取图片显示新标注。
+    final pinRecord = _pinRecord;
+    final pinStore = _pinStore;
+    if (pinRecord != null && pinStore != null) {
+      await pinStore.replacePng(pinRecord, bytes);
+    } else if (_entry != null && _library != null) {
+      await _library!.replacePng(_entry!, bytes);
+    } else {
+      await File(target).writeAsBytes(bytes, flush: true);
     }
-    await windowManager.destroy();
+    // 通知已打开的历史窗口静默刷新缩略图（不 show、不 focus）；
+    // 编辑钉图保存时同样通知已打开的钉图窗口原地重读图片，
+    // 避免保存后钉图仍停留在旧画面、必须手动点击聚焦才更新。
+    unawaited(notifyOpenScreenshotWindows(ScreenshotWindowKind.history));
+    if (pinRecord != null) {
+      unawaited(notifyOpenScreenshotWindows(ScreenshotWindowKind.pin));
+    }
+    await closeScreenshotChildWindow();
   }
 
   @override
@@ -429,7 +447,7 @@ class _AnnotationEditorState extends State<AnnotationEditor> {
               ),
             FilledButton(onPressed: _save, child: const Text('完成')),
             TextButton(
-              onPressed: () => windowManager.destroy(),
+              onPressed: () => unawaited(closeScreenshotChildWindow()),
               child: const Text('取消'),
             ),
           ],

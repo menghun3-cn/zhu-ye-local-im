@@ -300,17 +300,19 @@ Future<LocalProfile?> loadLocalProfile(ProfileStore store) async {
 /// restart. Both stay inside the store they were loaded from; nothing sends
 /// them anywhere except a Pairing session, sealed by the handshake.
 Future<void> saveLocalProfile(LocalProfile local, ProfileStore store) async {
+  // Snapshot profile fields synchronously before the first await: concurrent
+  // callers must never have a later mutation silently folded into this save.
+  final profileJson =
+      jsonDecode(jsonEncode(local.profile.toJson())) as Map<String, Object?>;
+  final groupSecret = local.groupSecret;
+  final seed = await local.identity.exportSeed();
   await store.save({
     'version': 1,
-    'identity': {
-      'kind': 'ed25519-seed',
-      'seed': toBase64Url(await local.identity.exportSeed()),
-    },
+    'identity': {'kind': 'ed25519-seed', 'seed': toBase64Url(seed)},
     'session': {
-      if (local.groupSecret != null)
-        'groupSecret': toBase64Url(local.groupSecret!),
+      if (groupSecret != null) 'groupSecret': toBase64Url(groupSecret),
     },
-    'profile': local.profile.toJson(),
+    'profile': profileJson,
   });
 }
 

@@ -42,10 +42,25 @@ Future<void> main(List<String> arguments) async {
   // MissingPluginException before the first frame — a blank window, not the
   // app. The comparison is written out for the same reason controlsWindow is:
   // adding a platform is a decision somebody has to make here.
-  final windowArgs = currentPlatform() == DevicePlatform.windows
-      ? await ScreenshotWindowArgs.current()
-      : null;
+  ScreenshotWindowArgs? windowArgs;
+  if (currentPlatform() == DevicePlatform.windows) {
+    try {
+      windowArgs = await ScreenshotWindowArgs.current();
+    } on Object {
+      // ScreenshotWindowArgs.current 内部已对本子窗口发出 WM_CLOSE 关闭原生句柄；
+      // 直接返回即可，避免未捕获异常或留下不可见的僵尸子引擎窗口。
+      return;
+    }
+  }
   if (windowArgs != null) {
+    if (windowArgs.kind == ScreenshotWindowKind.editor ||
+        windowArgs.kind == ScreenshotWindowKind.pin) {
+      registerScreenshotWindowPing(
+        pinShownReady: windowArgs.kind == ScreenshotWindowKind.pin
+            ? () => isPinWindowShownReadyInCurrentEngine
+            : null,
+      );
+    }
     runApp(
       MaterialApp(
         debugShowCheckedModeBanner: false,
