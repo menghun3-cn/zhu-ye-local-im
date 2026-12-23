@@ -7,6 +7,7 @@ import '../../core/core.dart';
 import '../controller_scope.dart';
 import '../external_links.dart';
 import '../l10n/generated/app_localizations.dart';
+import '../screenshot/screenshot_service.dart';
 import '../seams.dart';
 import '../update_notice.dart';
 import '../update_session.dart';
@@ -282,14 +283,7 @@ class _MyPageState extends State<MyPage> {
         // nothing.
         if (widget.seams.platform == DevicePlatform.windows) ...[
           const SizedBox(height: WeChat.sectionGap),
-          _MyCard(
-            icon: Icons.screenshot_monitor_outlined,
-            title: l10n.myCardScreenshot,
-            summary: controller.screenshotEnabled
-                ? l10n.myCardScreenshotSummaryEnabled
-                : l10n.myCardScreenshotSummaryDisabled,
-            onTap: () => _openSubPage(_SubPage.screenshot),
-          ),
+          _screenshotCard(controller, l10n),
         ],
         const SizedBox(height: WeChat.sectionGap),
         _MyCard(
@@ -335,6 +329,31 @@ class _MyPageState extends State<MyPage> {
     );
   }
 
+  Widget _screenshotCard(
+    LocalTransferController controller,
+    AppLocalizations l10n,
+  ) {
+    Widget card(String summary) => _MyCard(
+      icon: Icons.screenshot_monitor_outlined,
+      title: l10n.myCardScreenshot,
+      summary: summary,
+      onTap: () => _openSubPage(_SubPage.screenshot),
+    );
+    if (!controller.screenshotEnabled) {
+      return card(l10n.myCardScreenshotSummaryDisabled);
+    }
+    final service = screenshotService;
+    if (service == null) return card(l10n.screenshotHotkeyUnavailable);
+    return ValueListenableBuilder(
+      valueListenable: service.hotkeyUnavailable,
+      builder: (_, unavailable, _) => card(
+        unavailable
+            ? l10n.screenshotHotkeyUnavailable
+            : l10n.myCardScreenshotSummaryEnabled,
+      ),
+    );
+  }
+
   /// Builds the content for the currently selected sub-page.
   Widget _buildSubPage(
     BuildContext context,
@@ -365,7 +384,7 @@ class _MyPageState extends State<MyPage> {
       _SubPage.screenshot => Column(
         children: [
           SubPageHeader(title: l10n.myCardScreenshot, onBack: _closeSubPage),
-          const Expanded(child: ScreenshotPage()),
+          if (widget.isVisible) const Expanded(child: ScreenshotPage()),
         ],
       ),
       _SubPage.devtools => Column(

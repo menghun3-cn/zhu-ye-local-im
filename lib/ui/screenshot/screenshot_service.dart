@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:hotkey_manager/hotkey_manager.dart';
 
 import '../../core/core.dart';
+import 'native/win_desktop.dart';
 import 'screenshot_window.dart';
 import 'windows/capture_overlay.dart';
 import 'windows/editor_window.dart';
@@ -19,6 +19,10 @@ import 'windows/pin_window.dart';
 /// built, and every consumer only ever wants "the one that exists".
 ScreenshotService? screenshotService;
 
+/// 一次快捷键同步的结果，区分「被更新的改键请求取代」与「系统拒绝」，
+/// 避免用户在改键过程中已输入新可用键时，前一次慢请求迟到误弹冲突提示。
+enum HotkeySyncStatus { accepted, rejected, superseded, invalid }
+
 /// Everything the screenshot feature does that is not a window: keeping the
 /// global hotkey in step with the profile, restoring pins on startup, and
 /// opening the right window for the right reason.
@@ -27,10 +31,27 @@ ScreenshotService? screenshotService;
 /// see it — a pin window restoring itself reads the pins file directly, and
 /// the hotkey only ever fires in the process that registered it.
 final class ScreenshotService {
-  ScreenshotService._({required this.libraryPath, required this.pinPath});
+  ScreenshotService._({required this.libraryPath, required this.pinPath}) {
+    _activeInstance = this;
+    _channel.setMethodCallHandler((call) async {
+      if (!identical(_activeInstance, this)) return;
+      if (call.method == 'capture' && _registered != null) await openCapture();
+    });
+  }
 
-  /// Opens the service for this Device, or null when there is nothing to
-  /// manage — a non-Windows host, or a test harness with no window.
+  static const _channel = MethodChannel('local_transfer/screenshot_hotkey');
+  static ScreenshotService? _activeInstance;
+
+  /// 仅供测试推进进程级代次：使遗留未完成的 `check` 结果失效。
+  /// 刻意不替换 `_setLock` 实例，避免旧锁上仍在执行的 `set` 与新锁上的
+  /// `set` 并发写入原生通道。
+  @visibleForTesting
+  static void resetSetLockForTesting() {
+    _syncSeq++;
+  }
+
+  /// Opens the service for this Device, or null when neither history nor pin
+  /// storage is configured (the caller guards non-Windows hosts).
   static Future<ScreenshotService?> open({
     required String? libraryPath,
     required String? pinPath,
@@ -55,57 +76,165 @@ final class ScreenshotService {
       action.wireName: defaultCaptureKey(action),
   };
 
-  HotKey? _registered;
+  String? _registered;
   bool _restored = false;
+  bool _opening = false;
+  bool _disposed = false;
+  static int _syncSeq = 0;
 
-  /// Reconciles the global hotkey with what the profile currently says.
+  /// 进程级共享的 `set` 互斥锁：系统热键注册是单进程全局唯一资源，
+  /// 多个 `ScreenshotService` 实例（例如重建服务时旧实例尚未完全退场）
+  /// 各自串行仍会在原生通道上并发执行 `set`，导致旧实例晚到的写覆盖
+  /// 新实例刚注册的键。共享同一把锁保证全局写严格串行。
+  /// 使用 [AsyncMutex] 而非共享 Future 链，避免跨 Zone（如测试 FakeAsync）
+  /// 任务被排到源 Future 所属 Zone 的微任务队列中造成死锁。
+  static final AsyncMutex _setLock = AsyncMutex();
+  final hotkeyUnavailable = ValueNotifier(false);
+
+  /// 改键页面正在执行「落盘 → 正式 set → 失败回滚」闭环时为 true。
   ///
-  /// Called at startup and whenever either setting changes: enabled gates
-  /// whether anything is registered at all, and the accelerator string is
-  /// re-parsed every time so a hotkey edited while the app runs takes effect
-  /// without a restart.
-  Future<void> syncHotkey({
+  /// 宿主（`LocalTransferApp`）据此在改键期间只同步托盘开关、不并发重复发
+  /// `set` 也不弹自动失败 Toast（改键与回滚的注册及结果提示统一由页面负责），
+  /// 并在该值恢复 false 时触发一次兜底 `_syncScreenshots` 对齐最终状态。
+  final applyingHotkeyChange = ValueNotifier<bool>(false);
+
+  bool get _isActive => !_disposed && identical(_activeInstance, this);
+  bool get isDisposed => _disposed;
+
+  /// 启动、启停和修改配置都走同一项系统注册。检查关闭状态下的候选键时，
+  /// Windows 只试注册并立即释放。换键失败时旧键仍有效。
+  Future<bool> syncHotkey({
+    required bool enabled,
+    required String accelerator,
+    bool editing = false,
+  }) async {
+    final status = await syncHotkeyDetailed(
+      enabled: enabled,
+      accelerator: accelerator,
+      editing: editing,
+    );
+    return status == HotkeySyncStatus.accepted;
+  }
+
+  /// 与 [syncHotkey] 相同，但返回细分状态供调用方区分过期请求与真实冲突。
+  ///
+  /// `set`（真正改变系统注册）在 [_setLock] 上严格串行执行，完成后总是按
+  /// 执行顺序更新 `_registered` 与 `hotkeyUnavailable`：即使后续又排入了新的
+  /// `set`，新 `set` 也会在链上接着覆盖，不会出现「原生已换成新键但 `_registered`
+  /// 仍是旧键/null」的撕裂状态。`check`（只试注册立即释放、不动当前绑定）并行
+  /// 执行，用 [_syncSeq] 取消过期的录入检查请求。
+  Future<HotkeySyncStatus> syncHotkeyDetailed({
+    required bool enabled,
+    required String accelerator,
+    bool editing = false,
+  }) async {
+    if (_disposed) return HotkeySyncStatus.invalid;
+    final checkOnly = editing && !enabled;
+    final binding = enabled || checkOnly ? _binding(accelerator) : null;
+    if ((enabled || checkOnly) && binding == null) {
+      return HotkeySyncStatus.invalid;
+    }
+    if (!checkOnly) {
+      return _setLock.run(() async {
+        if (!_isActive) {
+          return HotkeySyncStatus.superseded;
+        }
+        var accepted = false;
+        try {
+          accepted = await _channel.invokeMethod<bool>('set', binding) ?? false;
+        } on PlatformException catch (error) {
+          debugPrint('截图快捷键注册失败：$error');
+        } on MissingPluginException catch (error) {
+          debugPrint('截图快捷键服务不可用：$error');
+        } on Object catch (error) {
+          debugPrint('截图快捷键同步异常：$error');
+        }
+        if (!_isActive) {
+          return HotkeySyncStatus.superseded;
+        }
+        if (accepted) _registered = enabled ? accelerator : null;
+        if (accepted || (!editing && enabled)) {
+          hotkeyUnavailable.value = !accepted;
+        }
+        return accepted ? HotkeySyncStatus.accepted : HotkeySyncStatus.rejected;
+      });
+    }
+
+    final seq = ++_syncSeq;
+    var accepted = false;
+    try {
+      accepted = await _channel.invokeMethod<bool>('check', binding) ?? false;
+    } on PlatformException catch (error) {
+      debugPrint('截图快捷键注册失败：$error');
+    } on MissingPluginException catch (error) {
+      debugPrint('截图快捷键服务不可用：$error');
+    } on Object catch (error) {
+      debugPrint('截图快捷键试注册异常：$error');
+    }
+    if (!_isActive || seq != _syncSeq) return HotkeySyncStatus.superseded;
+    return accepted ? HotkeySyncStatus.accepted : HotkeySyncStatus.rejected;
+  }
+
+  /// 非破坏性地试注册候选快捷键：只在系统里短暂注册并立即释放，
+  /// 成功后不改变当前已生效的全局绑定，失败也不影响旧键继续使用。
+  Future<HotkeySyncStatus> checkHotkeyAvailability({
     required bool enabled,
     required String accelerator,
   }) async {
-    final current = _registered;
-    if (current != null) {
-      await HotKeyManager.instance.unregister(current);
-      _registered = null;
-    }
-    if (!enabled) return;
-    final hotKey = _parseAccelerator(accelerator);
-    if (hotKey == null) return;
+    if (_disposed) return HotkeySyncStatus.invalid;
+    final binding = _binding(accelerator);
+    if (binding == null) return HotkeySyncStatus.invalid;
+    final seq = ++_syncSeq;
+    var accepted = false;
     try {
-      await HotKeyManager.instance.register(
-        hotKey,
-        keyDownHandler: (_) => unawaited(openCapture()),
-      );
-      _registered = hotKey;
-    } on Object {
-      // A hotkey another application already owns fails here; the feature
-      // stays on and the settings screen can be used to pick another one.
+      accepted = await _channel.invokeMethod<bool>('check', binding) ?? false;
+    } on PlatformException catch (error) {
+      debugPrint('截图快捷键试注册失败：$error');
+    } on MissingPluginException catch (error) {
+      debugPrint('截图快捷键服务不可用：$error');
+    } on Object catch (error) {
+      debugPrint('截图快捷键试注册异常：$error');
     }
+    if (!_isActive || seq != _syncSeq) return HotkeySyncStatus.superseded;
+    return accepted ? HotkeySyncStatus.accepted : HotkeySyncStatus.rejected;
   }
 
-  /// Drops the registration entirely — what disabling the feature or
-  /// closing the app both mean.
   Future<void> dispose() async {
-    final current = _registered;
-    if (current != null) {
-      await HotKeyManager.instance.unregister(current);
-      _registered = null;
-    }
+    if (_disposed) return;
+    _disposed = true;
+    ++_syncSeq;
+    hotkeyUnavailable.dispose();
+    applyingHotkeyChange.dispose();
+    // 只有当前仍占着全局通道的实例才注销 handler 与系统热键；旧实例
+    // 晚到的 dispose 不能把新实例已注册好的快捷键一起撤掉。
+    if (!identical(_activeInstance, this)) return;
+    _activeInstance = null;
+    _channel.setMethodCallHandler(null);
+    await _setLock.run(() async {
+      try {
+        await _channel.invokeMethod<bool>('set');
+      } on PlatformException catch (error) {
+        debugPrint('截图快捷键清理失败：$error');
+      } on MissingPluginException catch (error) {
+        debugPrint('截图快捷键服务不可用：$error');
+      }
+    });
   }
 
   /// Opens the capture overlay over the whole virtual screen.
   Future<void> openCapture() async {
-    await openScreenshotWindow(
-      ScreenshotWindowKind.capture,
-      libraryPath: libraryPath,
-      pinPath: pinPath,
-      overlayKeys: captureKeys,
-    );
+    if (_opening) return;
+    _opening = true;
+    try {
+      await openScreenshotWindow(
+        ScreenshotWindowKind.capture,
+        libraryPath: libraryPath,
+        pinPath: pinPath,
+        overlayKeys: captureKeys,
+      );
+    } finally {
+      _opening = false;
+    }
   }
 
   /// Opens the floating history window.
@@ -124,8 +253,18 @@ final class ScreenshotService {
     if (_restored || pinPath == null) return;
     _restored = true;
     final store = PinStore(pinPath!);
-    store.reload();
-    final pins = await store.pins();
+    final dpr = WidgetsBinding.instance.platformDispatcher.views.isEmpty
+        ? 1.0
+        : WidgetsBinding
+              .instance
+              .platformDispatcher
+              .views
+              .first
+              .devicePixelRatio;
+    final pins = await store.pins(
+      devicePixelRatio: dpr,
+      legacyDprResolver: legacyPinDprResolver(),
+    );
     // Slightly staggered so a dozen pins do not land exactly on top of each
     // other when their saved geometry is all zero.
     for (var i = 0; i < pins.length; i++) {
@@ -140,71 +279,25 @@ final class ScreenshotService {
   }
 }
 
-/// Parses `ctrl+shift+a`-style strings into a [HotKey].
-///
-/// Returns null for anything [isScreenshotHotkey] would refuse, and for
-/// keys the plugin cannot express — the settings screen only ever produces
-/// the first kind, so a null here means a hand-edited profile.
-HotKey? _parseAccelerator(String accelerator) {
+/// Windows RegisterHotKey 所需的修饰键掩码和虚拟键码。
+List<int>? _binding(String accelerator) {
   if (!isScreenshotHotkey(accelerator)) return null;
-  final parts = accelerator.split('+');
-  final modifiers = <HotKeyModifier>[];
-  LogicalKeyboardKey? key;
-  for (final part in parts) {
-    switch (part) {
-      case 'ctrl':
-        modifiers.add(HotKeyModifier.control);
-      case 'shift':
-        modifiers.add(HotKeyModifier.shift);
-      case 'alt':
-        modifiers.add(HotKeyModifier.alt);
-      case 'win':
-        modifiers.add(HotKeyModifier.meta);
-      case _ when part.startsWith('f'):
-        final n = int.tryParse(part.substring(1));
-        if (n == null || n < 1 || n > 24) return null;
-        key = _functionKey(n);
-      case _ when part.length == 1:
-        final code = part.codeUnitAt(0);
-        if (code >= 0x61 && code <= 0x7A) {
-          key = LogicalKeyboardKey(LogicalKeyboardKey.keyA.keyId + code - 0x61);
-        } else if (code >= 0x30 && code <= 0x39) {
-          key = LogicalKeyboardKey(
-            LogicalKeyboardKey.digit0.keyId + code - 0x30,
-          );
-        }
+  const flags = {'alt': 1, 'ctrl': 2, 'shift': 4, 'win': 8};
+  var modifiers = 0;
+  int? key;
+  for (final part in accelerator.split('+')) {
+    final flag = flags[part];
+    if (flag != null) {
+      modifiers |= flag;
+    } else if (part.length == 1) {
+      key = part.toUpperCase().codeUnitAt(0);
+    } else {
+      // VK_F1 到 VK_F24 连续，字母 F 按上面的单字符分支处理。
+      key = 0x70 + int.parse(part.substring(1)) - 1;
     }
   }
-  if (key == null) return null;
-  return HotKey(key: key, modifiers: modifiers);
+  return key == null ? null : [modifiers, key];
 }
-
-LogicalKeyboardKey _functionKey(int n) => switch (n) {
-  1 => LogicalKeyboardKey.f1,
-  2 => LogicalKeyboardKey.f2,
-  3 => LogicalKeyboardKey.f3,
-  4 => LogicalKeyboardKey.f4,
-  5 => LogicalKeyboardKey.f5,
-  6 => LogicalKeyboardKey.f6,
-  7 => LogicalKeyboardKey.f7,
-  8 => LogicalKeyboardKey.f8,
-  9 => LogicalKeyboardKey.f9,
-  10 => LogicalKeyboardKey.f10,
-  11 => LogicalKeyboardKey.f11,
-  12 => LogicalKeyboardKey.f12,
-  13 => LogicalKeyboardKey.f13,
-  14 => LogicalKeyboardKey.f14,
-  15 => LogicalKeyboardKey.f15,
-  16 => LogicalKeyboardKey.f16,
-  17 => LogicalKeyboardKey.f17,
-  18 => LogicalKeyboardKey.f18,
-  19 => LogicalKeyboardKey.f19,
-  20 => LogicalKeyboardKey.f20,
-  21 => LogicalKeyboardKey.f21,
-  22 => LogicalKeyboardKey.f22,
-  23 => LogicalKeyboardKey.f23,
-  _ => LogicalKeyboardKey.f24,
-};
 
 /// Runs the widget a screenshot window's engine was created for.
 ///

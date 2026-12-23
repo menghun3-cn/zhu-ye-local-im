@@ -116,9 +116,14 @@ Future<void> showGroupMembersDialog(
   BuildContext context,
   LocalTransferController controller, {
   required GroupView group,
+  List<String> localAddresses = const [],
 }) => showDialog<void>(
   context: context,
-  builder: (_) => _GroupMembersDialog(controller: controller, group: group),
+  builder: (_) => _GroupMembersDialog(
+    controller: controller,
+    group: group,
+    localAddresses: localAddresses,
+  ),
 );
 
 /// Asks where a Transfer should land.
@@ -1081,10 +1086,17 @@ class _GroupRenameDialogState extends State<_GroupRenameDialog> {
 }
 
 class _GroupMembersDialog extends StatefulWidget {
-  const _GroupMembersDialog({required this.controller, required this.group});
+  const _GroupMembersDialog({
+    required this.controller,
+    required this.group,
+    this.localAddresses = const [],
+  });
 
   final LocalTransferController controller;
   final GroupView group;
+
+  /// This Device's own addresses, shown beside its name in the roster.
+  final List<String> localAddresses;
 
   @override
   State<_GroupMembersDialog> createState() => _GroupMembersDialogState();
@@ -1114,6 +1126,53 @@ class _GroupMembersDialogState extends State<_GroupMembersDialog> {
     // controller's current record of the group, not the snapshot the dialog
     // was opened with.
     if (mounted) setState(() => _busy = false);
+  }
+
+  /// The address a member was last seen at. This Device has no PeerView of
+  /// its own, so its row reads the platform-reported local addresses instead.
+  String? _addressOf(Fingerprint member) {
+    if (member == widget.controller.self.fingerprint) {
+      final addresses = widget.localAddresses;
+      return addresses.isEmpty ? null : addresses.join(' · ');
+    }
+    for (final peer in widget.controller.peers) {
+      if (peer.fingerprint == member) return peer.address;
+    }
+    return null;
+  }
+
+  Widget _memberTile(
+    Fingerprint member,
+    GroupView group,
+    Fingerprint self,
+    AppLocalizations l10n,
+  ) {
+    var label = describeGroupMember(member, widget.controller);
+    if (member == self) label = '$label · ${l10n.groupMemberSelf}';
+    if (member == group.creator) label = '$label · ${l10n.groupMemberCreator}';
+    final address = _addressOf(member);
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Text(label),
+      subtitle: address == null ? null : Text(address),
+      trailing: group.isCreator && !group.dissolved && member != self
+          ? IconButton(
+              tooltip: l10n.groupRemoveMemberTooltip(
+                describeGroupMember(member, widget.controller),
+              ),
+              icon: const Icon(Icons.person_remove_outlined),
+              onPressed: _busy
+                  ? null
+                  : () => unawaited(
+                      _remove(
+                        member,
+                        describeGroupMember(member, widget.controller),
+                      ),
+                    ),
+            )
+          : null,
+    );
   }
 
   Future<void> _remove(Fingerprint member, String name) async {
@@ -1192,32 +1251,7 @@ class _GroupMembersDialogState extends State<_GroupMembersDialog> {
                 shrinkWrap: true,
                 children: [
                   for (final member in members)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        member == self
-                            ? '${describeGroupMember(member, controller)} · '
-                                  '${l10n.groupMemberSelf}'
-                            : describeGroupMember(member, controller),
-                      ),
-                      trailing: manageable && member != self
-                          ? IconButton(
-                              tooltip: l10n.groupRemoveMemberTooltip(
-                                describeGroupMember(member, controller),
-                              ),
-                              icon: const Icon(Icons.person_remove_outlined),
-                              onPressed: _busy
-                                  ? null
-                                  : () => unawaited(
-                                      _remove(
-                                        member,
-                                        describeGroupMember(member, controller),
-                                      ),
-                                    ),
-                            )
-                          : null,
-                    ),
+                    _memberTile(member, group, self, l10n),
                 ],
               ),
             ),

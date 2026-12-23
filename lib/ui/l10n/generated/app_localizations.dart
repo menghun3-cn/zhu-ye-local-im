@@ -3949,6 +3949,12 @@ abstract class AppLocalizations {
   /// **'this Device'**
   String get groupMemberSelf;
 
+  /// No description provided for @groupMemberCreator.
+  ///
+  /// In en, this message translates to:
+  /// **'Owner'**
+  String get groupMemberCreator;
+
   /// No description provided for @groupMemberRemoveConfirm.
   ///
   /// In en, this message translates to:

@@ -2159,6 +2159,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get groupMemberSelf => '本机';
 
   @override
+  String get groupMemberCreator => '群主';
+
+  @override
   String groupMemberRemoveConfirm(String name) {
     return '将 $name 移出群聊？';
   }

@@ -315,7 +315,7 @@ final class DeviceProfile {
   /// where it would look like a dead key.
   void setCaptureKey(CaptureAction action, String accelerator) {
     final normalized = normalizeCaptureHotkey(accelerator);
-    if (normalized == null) {
+    if (normalized == null || !isAllowedOverlayHotkey(normalized)) {
       throw ArgumentError.value(accelerator, 'accelerator');
     }
     for (final other in CaptureAction.values) {
@@ -659,7 +659,9 @@ UpdateCheckInterval _updateCheckInterval(Object? value) {
 /// string back for editing either way.
 String _screenshotHotkey(Object? value) {
   if (value is! String) return defaultScreenshotHotkey;
-  return isScreenshotHotkey(value) ? value : defaultScreenshotHotkey;
+  return isScreenshotHotkey(value)
+      ? (normalizeCaptureHotkey(value) ?? defaultScreenshotHotkey)
+      : defaultScreenshotHotkey;
 }
 
 /// Reads the capture-overlay bindings, tolerant per action.
@@ -677,7 +679,9 @@ Map<CaptureAction, String> _captureKeys(Object? value) {
   final claimed = <String>{};
   for (final action in CaptureAction.values) {
     final raw = value is Map ? value[action.wireName] : null;
-    var binding = raw is String ? normalizeCaptureHotkey(raw) : null;
+    var binding = raw is String && isAllowedOverlayHotkey(raw)
+        ? normalizeCaptureHotkey(raw)
+        : null;
     binding ??= defaultCaptureKey(action);
     if (claimed.contains(binding)) binding = defaultCaptureKey(action);
     if (claimed.contains(binding)) {
@@ -715,17 +719,35 @@ const String defaultScreenshotHotkey = 'ctrl+shift+a';
 /// produces this shape, and anything else is refused at the settings screen
 /// rather than at registration time, where the failure would be invisible.
 bool isScreenshotHotkey(String accelerator) {
+  final normalized = normalizeCaptureHotkey(accelerator);
+  if (normalized == null || normalized != accelerator) return false;
   final parts = accelerator.split('+');
   if (parts.any((part) => part.isEmpty)) return false;
+  if (parts.toSet().length != parts.length) return false;
   if (parts.length == 1) return _isFunctionKey(parts.single);
   if (parts.length > 4) return false;
   var sawKey = false;
+  var hasCtrlOrAlt = false;
+  var hasShift = false;
   for (final part in parts) {
-    if (const {'ctrl', 'shift', 'alt', 'win'}.contains(part)) continue;
+    // Win+组合键属于系统外壳（开始菜单、锁屏等），全局截图不得抢占。
+    if (part == 'win') return false;
+    if (part == 'ctrl' || part == 'alt') hasCtrlOrAlt = true;
+    if (part == 'shift') hasShift = true;
+    if (const {'ctrl', 'shift', 'alt'}.contains(part)) continue;
     if (sawKey) return false;
     sawKey = true;
     if (!_isHotkeyKey(part)) return false;
   }
+  if (!sawKey) return false;
+  if (normalized.split('+').contains('alt') &&
+      normalized.split('+').last == 'f4') {
+    return false;
+  }
+  // Bare Shift+letter/digit is ordinary capital typing; require Ctrl or Alt.
+  final last = parts.last;
+  final isTypingKey = last.length == 1;
+  if (isTypingKey && hasShift && !hasCtrlOrAlt) return false;
   return sawKey;
 }
 
@@ -741,5 +763,5 @@ bool _isHotkeyKey(String key) {
 bool _isFunctionKey(String key) {
   if (!key.startsWith('f') || key.length > 3) return false;
   final n = int.tryParse(key.substring(1));
-  return n != null && n >= 1 && n <= 24;
+  return n != null && n >= 1 && n <= 24 && key == 'f$n';
 }

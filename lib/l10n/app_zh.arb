@@ -717,6 +717,7 @@
   "mentionedYou": "提到了你",
   "groupMembersTitle": "成员",
   "groupMemberSelf": "本机",
+  "groupMemberCreator": "群主",
   "groupMemberRemoveConfirm": "将 {name} 移出群聊？",
   "groupRemoveMemberTooltip": "将 {name} 移出群聊",
   "groupAddMemberTooltip": "将 {name} 加入群聊",

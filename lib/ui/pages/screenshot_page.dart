@@ -19,8 +19,271 @@ import '../top_toast.dart';
 /// user's pictures and stay either way, and turning the feature back on
 /// restores the hotkey without a restart because the app re-syncs the
 /// registration on every profile change.
-class ScreenshotPage extends StatelessWidget {
+class ScreenshotPage extends StatefulWidget {
   const ScreenshotPage({super.key});
+
+  @override
+  State<ScreenshotPage> createState() => _ScreenshotPageState();
+
+  /// 仅供测试重置静态提交锁与代次计数（避免前一个测试在未完成的
+  /// `saveLocalProfile` 中退出 FakeAsync zone 后卡住后续改键用例）。
+  @visibleForTesting
+  static void resetApplyLockForTesting() {
+    _ScreenshotPageState._applyGeneration++;
+    // 不替换 _applyLock 实例，避免旧锁上尚未退出的任务与新测试并发执行。
+  }
+}
+
+class _ScreenshotPageState extends State<ScreenshotPage> {
+  static int _applyGeneration = 0;
+  static final AsyncMutex _applyLock = AsyncMutex();
+
+  Future<void> _applyEnabled(
+    BuildContext context,
+    LocalTransferController controller,
+    bool value,
+  ) async {
+    try {
+      await controller.setScreenshotEnabled(value);
+    } on Object {
+      if (context.mounted) {
+        await TopToast.show(context, '保存配置失败，未更改截图开关');
+      }
+    }
+  }
+
+  Future<void> _applyGlobal(
+    BuildContext context,
+    LocalTransferController controller,
+    String accelerator,
+  ) async {
+    final generation = ++_applyGeneration;
+    final service = screenshotService;
+    final normalized = normalizeCaptureHotkey(accelerator);
+    // 试注册不放进串行队列：慢响应的旧候选不能阻塞后输入的新候选。
+    // ScreenshotService 内部用 _syncSeq 让旧 check 结果返回 superseded。
+    var checked = HotkeySyncStatus.invalid;
+    if (normalized != null &&
+        isScreenshotHotkey(normalized) &&
+        service != null) {
+      checked = await service.checkHotkeyAvailability(
+        enabled: controller.screenshotEnabled,
+        accelerator: normalized,
+      );
+    }
+    if (generation != _applyGeneration) return;
+    if (checked == HotkeySyncStatus.superseded) return;
+    if (checked == HotkeySyncStatus.invalid) {
+      // 参数文法错误或未启用服务走 _commitGlobal 统一给出准确文案。
+    } else if (checked != HotkeySyncStatus.accepted) {
+      if (context.mounted) {
+        await TopToast.show(
+          context,
+          AppLocalizations.of(context).screenshotHotkeyUnavailable,
+        );
+      }
+      return;
+    }
+
+    // 「落盘 → 正式 set → 失败回滚」在互斥锁保护下串行提交，杜绝并发回滚
+    // 相互覆盖。用 AsyncMutex 而非共享 Future 链：保证任务闭包在发起调用的
+    // Zone 内直接启动，避免跨 Zone Future 链在测试 FakeAsync 下死锁。
+    await _applyLock.run(() async {
+      if (!context.mounted || generation != _applyGeneration) {
+        return;
+      }
+      if (identical(screenshotService, service)) {
+        await _runApplyGlobal(
+          context,
+          controller,
+          accelerator,
+          generation,
+          prechecked: checked == HotkeySyncStatus.accepted,
+        );
+      }
+    });
+  }
+
+  Future<void> _runApplyGlobal(
+    BuildContext pageContext,
+    LocalTransferController controller,
+    String accelerator,
+    int generation, {
+    bool prechecked = false,
+  }) async {
+    final service = screenshotService;
+    final normalized = normalizeCaptureHotkey(accelerator);
+    if (normalized == null || !isScreenshotHotkey(normalized)) {
+      if (pageContext.mounted) {
+        await TopToast.show(pageContext, '该组合键不可用于截图快捷键');
+      }
+      return;
+    }
+    final conflict = controller.screenshotCaptureKeyWire.containsValue(
+      normalized,
+    );
+    if (conflict || service == null) {
+      if (pageContext.mounted) {
+        await TopToast.show(
+          pageContext,
+          AppLocalizations.of(pageContext).screenshotHotkeyUnavailable,
+        );
+      }
+      return;
+    }
+    // 1. 先在系统里试注册（立即释放），确认没被其他程序占用，不提前动旧绑定。
+    if (!prechecked) {
+      final checked = await service.checkHotkeyAvailability(
+        enabled: controller.screenshotEnabled,
+        accelerator: normalized,
+      );
+      if (!pageContext.mounted || generation != _applyGeneration) return;
+      if (checked == HotkeySyncStatus.superseded) return;
+      if (checked != HotkeySyncStatus.accepted) {
+        await TopToast.show(
+          pageContext,
+          AppLocalizations.of(pageContext).screenshotHotkeyUnavailable,
+        );
+        return;
+      }
+    }
+    final rollbackAccelerator = controller.screenshotHotkey;
+    if (rollbackAccelerator == normalized) {
+      return;
+    }
+    service.applyingHotkeyChange.value = true;
+    try {
+      // 2. 先持久化配置；若写盘失败 controller 已回滚内存，这里不写原生绑定。
+      try {
+        await controller.setScreenshotHotkey(normalized);
+      } on Object {
+        if (pageContext.mounted && generation == _applyGeneration) {
+          await TopToast.show(pageContext, '保存配置失败，未更改截图快捷键');
+        }
+        return;
+      }
+      // 3. 持久化成功后必须完成本次「正式注册或回滚」闭环，绝不能用 generation
+      //    直接跳过：否则落盘成功、set 尚未返回时用户又试了一个因冲突被拒绝的
+      //    候选 C（C 递增了 generation 但从不进入本锁），B 一旦 set 失败就会
+      //    出现「内存/磁盘是 B、原生系统键仍是 A」的永久撕裂。
+      //    只有当更新的请求确实已把内存配置推进成新值时，才交出收尾责任。
+      if (controller.screenshotHotkey != normalized) {
+        return;
+      }
+      final usedEnabled = controller.screenshotEnabled;
+      var committed = await service.syncHotkeyDetailed(
+        enabled: usedEnabled,
+        accelerator: normalized,
+      );
+      if (controller.screenshotHotkey != normalized) {
+        return;
+      }
+      // 正式 set 在途期间用户切换了总开关：绝不能把旧 enabled 快照的结果当作终态，
+      // 立即按最新开关状态补一次原生同步（关闭则注销、重新开启则注册）。
+      if (controller.screenshotEnabled != usedEnabled) {
+        committed = await service.syncHotkeyDetailed(
+          enabled: controller.screenshotEnabled,
+          accelerator: normalized,
+        );
+        if (controller.screenshotHotkey != normalized) {
+          return;
+        }
+      }
+      if (committed == HotkeySyncStatus.accepted) {
+        return;
+      }
+      // committed 失败且内存/磁盘仍是本次写入的 normalized 时，回滚收敛到旧键 A，
+      // 绝不留「内存/磁盘是 B、原生留在旧键 A」的撕裂状态。
+      var rolledBack = false;
+      try {
+        await controller.setScreenshotHotkey(rollbackAccelerator);
+        rolledBack = controller.screenshotHotkey == rollbackAccelerator;
+      } on Object {
+        // setScreenshotHotkey 写盘失败会把内存退回 B；在统一保存锁内把内存改回 A
+        // 并重试一次写盘，尽量让磁盘也回到 A，避免重启后磁盘上的 B 复活。
+        try {
+          await controller.restoreInMemoryScreenshotHotkey(rollbackAccelerator);
+          rolledBack = controller.screenshotHotkey == rollbackAccelerator;
+        } on Object {
+          rolledBack = false;
+        }
+      }
+      var nativeRestored = false;
+      if (controller.screenshotHotkey == rollbackAccelerator) {
+        nativeRestored = await service.syncHotkey(
+          enabled: controller.screenshotEnabled,
+          accelerator: rollbackAccelerator,
+        );
+      }
+      if (pageContext.mounted && generation == _applyGeneration) {
+        final label = captureHotkeyLabel(rollbackAccelerator);
+        final String message;
+        if (rolledBack && nativeRestored) {
+          message = AppLocalizations.of(pageContext)
+              .screenshotHotkeyUnavailable;
+        } else if (!rolledBack && nativeRestored) {
+          message = '新快捷键不可用，已恢复原快捷键 $label，但配置写回磁盘失败，重启后可能恢复为原保存值';
+        } else {
+          message = '新快捷键不可用，且恢复原快捷键 $label 失败，请手动重新设置截图快捷键';
+        }
+        await TopToast.show(pageContext, message);
+      }
+    } finally {
+      if (!service.isDisposed && service.applyingHotkeyChange.value) {
+        service.applyingHotkeyChange.value = false;
+      }
+    }
+  }
+
+  // 被其他程序注册的组合键不会送达录入框，允许逐字输入后试注册。
+  Future<void> _typeGlobal(
+    BuildContext context,
+    LocalTransferController controller,
+  ) async {
+    _HotkeyEditorState._armed?._disarm();
+    String? value;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, invalidate) => AlertDialog(
+            title: const Text('设置截图快捷键'),
+            content: TextField(
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: '例如 Ctrl+Shift+A 或 F8',
+              ),
+              onChanged: (text) {
+                final key = normalizeCaptureHotkey(
+                  text
+                      .toLowerCase()
+                      .replaceAll('＋', '+')
+                      .replaceAll(RegExp(r'\s+'), ''),
+                );
+                final valid = key != null && isScreenshotHotkey(key);
+                invalidate(() => value = valid ? key : null);
+              },
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: value == null
+                    ? null
+                    : () => Navigator.pop(context, value),
+                child: const Text('应用'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (context.mounted && result != null) {
+      await _applyGlobal(context, controller, result);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +297,8 @@ class ScreenshotPage extends StatelessWidget {
             title: const Text('截图工具'),
             subtitle: const Text('框选、窗口与全屏截图，钉图与标注'),
             value: controller.screenshotEnabled,
-            onChanged: controller.setScreenshotEnabled,
+            onChanged: (value) =>
+                unawaited(_applyEnabled(context, controller, value)),
           ),
         ),
         const SizedBox(height: 12),
@@ -44,22 +308,54 @@ class ScreenshotPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '全局快捷键',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '全局快捷键',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _typeGlobal(context, controller),
+                      child: const Text('手动输入'),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  '在任意应用中按下该组合键呼出截图遮罩；点击下方按键后按下新组合键即可更改',
-                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                Text(
+                  '点击下方按键，再按组合键或 F1 至 F24。录入无响应时可手动输入。',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '为避免劫持系统或正常打字，全局快捷键不支持 Win 组合、Alt+F4 或单独的 Shift+字母/数字。',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
                 _HotkeyEditor(
                   accelerator: controller.screenshotHotkey,
-                  onChanged: controller.setScreenshotHotkey,
-                  onReset: () =>
-                      controller.setScreenshotHotkey(defaultScreenshotHotkey),
+                  onChanged: (value) =>
+                      _applyGlobal(context, controller, value),
+                  onReset: () => _applyGlobal(
+                    context,
+                    controller,
+                    defaultScreenshotHotkey,
+                  ),
                 ),
+                if (controller.screenshotEnabled && screenshotService != null)
+                  ValueListenableBuilder(
+                    valueListenable: screenshotService!.hotkeyUnavailable,
+                    builder: (context, unavailable, _) => unavailable
+                        ? Text(
+                            AppLocalizations.of(context)
+                                .screenshotHotkeyUnavailable,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
               ],
             ),
           ),
@@ -76,9 +372,9 @@ class ScreenshotPage extends StatelessWidget {
                   style: TextStyle(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  '截图遮罩打开时生效；可以只按一个键，不必带修饰键；点击按键后按下新组合键即可更改',
-                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                Text(
+                  '截图遮罩打开时生效；可以只按一个键，不必带修饰键；点击按键后按下新组合键即可更改。A/R/O/B/T 与 Ctrl+Z 为标注和撤销保留键不能改绑，Win 组合、Alt+F4、Alt+Tab、Alt+Space、Alt+Esc 也不可绑定',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
                 for (final action in CaptureAction.values)
@@ -94,6 +390,12 @@ class ScreenshotPage extends StatelessWidget {
             title: const Text('截图历史'),
             subtitle: const Text('打开悬浮历史窗口'),
             onTap: () => screenshotService?.openHistory(),
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Text(
+            '默认自动识别鼠标下的组件或窗口边界（未锁定候选框内为十字准星），单击锁定选框（锁定后框内显示四向十字箭头，按住可平移），拖动空白处自由框选。双击选框、按 Enter 或点「完成」只复制到剪贴板并保存历史，不弹出历史窗口（上方「完成（复制）」可改绑）；按 Ctrl+Enter 或点「钉图」原位原尺寸钉图（上方「钉图」可改绑）。锁定后工具栏优先显示在选框下方，下方不足依次放上方、选框内底部或顶部，可直接在选框内画箭头、矩形、椭圆、画笔和文字，标注会合成进截图。钉图带蓝色边框：按 Esc、悬停右上角点 ×、右键「关闭」或 Alt+F4 关闭当前钉图，点托盘菜单「关闭所有钉图」一次关闭全部钉图（均保留截图历史，关闭截图开关后也可从托盘清理穿透钉图）；拖动移动位置，双击进入标注编辑。',
           ),
         ),
       ],
@@ -133,7 +435,8 @@ class _OverlayKeyRow extends StatelessWidget {
               accelerator:
                   controller.screenshotCaptureKeys[action] ??
                   defaultCaptureKey(action),
-              accepts: isCaptureHotkey,
+              accepts: (key) =>
+                  isCaptureHotkey(key) && isAllowedOverlayHotkey(key),
               onChanged: (accelerator) =>
                   unawaited(_apply(context, accelerator)),
               onReset: () =>
@@ -158,6 +461,10 @@ class _OverlayKeyRow extends StatelessWidget {
           AppLocalizations.of(context).screenshotHotkeyUnavailable,
         );
       }
+    } on Object {
+      if (context.mounted) {
+        await TopToast.show(context, '保存配置失败，未更改截图快捷键');
+      }
     }
   }
 }
@@ -165,10 +472,7 @@ class _OverlayKeyRow extends StatelessWidget {
 /// The hotkey editor row: shows the current binding and records a new one
 /// on tap.
 ///
-/// Recording listens to hardware keys directly rather than going through
-/// hotkey_manager's recorder widget: that widget renders its own key caps,
-/// and its modifier caps come out as glyphs (`⌃`, `⇧`) that do not say
-/// "Ctrl" or "Shift". The row only listens while armed — every row on the
+/// The row only listens while armed — every row on the
 /// page shares the same physical keyboard, so an always-on listener would
 /// record every key press into every row at once. The recorded chord is
 /// translated into the profile's `ctrl+shift+a` string form — the same
@@ -258,10 +562,22 @@ class _HotkeyEditorState extends State<_HotkeyEditor> {
       _disarm();
       return true;
     }
-    final normalized = normalizeCaptureHotkey(recorded);
+    final rawNormalized = normalizeCaptureHotkey(recorded);
+    // 统一保留规范化结果，由下方 widget.accepts 分支判定是否拒绝：
+    // 若这里先因 isScreenshotHotkey 失败把值置 null，Win+D / Alt+F4 等会被
+    // 静默吞掉并一直停在「按下组合键…」，无法给出保留键提示。
+    final normalized = rawNormalized;
     if (normalized != null && widget.accepts(normalized)) {
       _disarm();
       widget.onChanged(normalized);
+    } else if (normalized != null) {
+      // 文法可解析但被安全规则/保留键拒绝（如 Win+D、Alt+F4、Ctrl+Q 等）：
+      // 给出明确提示并退出录制，不能静默停在「按下组合键…」让用户以为没录上。
+      _disarm();
+      final overlay = Overlay.maybeOf(context, rootOverlay: true);
+      if (overlay != null) {
+        unawaited(TopToast.showIn(overlay, '该组合键不可用于截图快捷键'));
+      }
     }
     return true;
   }
@@ -307,7 +623,13 @@ class _HotkeyEditorState extends State<_HotkeyEditor> {
           ),
         ),
         if (widget.onReset != null)
-          TextButton(onPressed: widget.onReset, child: const Text('恢复默认')),
+          TextButton(
+            onPressed: () {
+              _armed?._disarm();
+              widget.onReset!();
+            },
+            child: const Text('恢复默认'),
+          ),
       ],
     );
   }

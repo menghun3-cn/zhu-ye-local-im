@@ -10,6 +10,7 @@
 | `verify-translation-pairs.ps1` | 校验 `.md` / `.zh.md` 双语配对的 `.i18n.yaml` 一致性记录；确认一致后可用 `-Write` 重写记录 |
 | `fetch-sources.ps1` | 按 `data/pins/*.json` 下载并校验数据源缓存，哈希不一致即失败 |
 | `pack-windows-portable.ps1` | 把 Windows release 构建打成绿色免安装 zip，并验证产物确实含当前代码；`-Smoke` 追加启动冒烟 |
+| `test-windows-screenshot.ps1` | Windows 桌面截图 E2E（共 10 个场景，需先从托盘退出正在运行的应用）：在独立 `APPDATA` 与独立 DPI 感知目标进程下验证快捷键呼出、组件识别与光标、双击/Enter 完成不弹历史窗、钉图与关闭方式、撤销与文字标注、IME `VK_PROCESSKEY` 消息拦截边界及文字工具下双击优先完成 |
 | `publish-latest.ps1` | 把一个带版本号的产物发布成固定名（latest）别名，并写 `.sha256` 侧车；由两个打包脚本在收尾时调用 |
 
 ## 打 Windows 绿色包
@@ -51,12 +52,32 @@ dart format --set-exit-if-changed .
 # 提交前门禁：测试
 flutter test
 
+# 截图与钉图 Windows 桌面端到端验收（需先构建 release，运行时会占用前台键鼠约 30 秒）
+pwsh -NoProfile -STA -ExecutionPolicy Bypass -File scripts/test-windows-screenshot.ps1
+
 # 发布前检查（版本号一致性与 CHANGELOG 格式）
 .\agents\skills\git-publish\scripts\pre-publish-check.ps1 `
   -VersionFile pubspec.yaml `
   -VersionPattern '^\s*version:\s*' `
   -ExpectedVersion <目标版本>
 ```
+
+## Windows 截图桌面 E2E 场景（共 10 个）
+
+`scripts/test-windows-screenshot.ps1` 会结束或要求退出已有 `local_transfer` 实例，使用独立临时 `APPDATA` 启动 Release 构建，通过 `SendInput` 注入真实全局 `Ctrl+Shift+A` 呼出遮罩，并抢占前台鼠标、键盘与剪贴板（运行前请保存手头工作，不要在日常桌面并发操作鼠标键盘）。脚本结束时关闭测试目标窗口与被测进程并清理自建临时目录。共 10 个场景，全部通过时逐个输出 `PASS 场景1` 至 `PASS 场景10`：
+
+1. **场景 1（组件自动识别与 Enter 完成）**：默认区域模式悬停自动识别独立 WinForms 目标窗口内的按钮组件边界，校验未锁定候选框为 `IDC_CROSS` 十字准星、单击锁定后为 `IDC_SIZEALL` 四向十字箭头；按 `Enter` 完成，校验落盘 PNG 与剪贴板图片尺寸恰好等于按钮物理像素尺寸、剪贴板序列号更新，且不弹截图历史窗、不建钉图。
+2. **场景 2（箭头标注与双击完成）**：手动框选 `320×210`，按 `A` 画红色箭头并校验工具激活时为十字准星，再按 `A` 退出工具恢复四向十字箭头，双击选框内部完成；校验 PNG 与剪贴板尺寸为 `320×210` 且含合成后的红色箭头像素，不弹历史窗、不建钉图。
+3. **场景 3（钉图原位原尺寸与 Esc 关闭）**：手动框选 `280×190` 后按 `Ctrl+Enter` 钉图，校验钉图外框原点、客户区物理尺寸、客户区 `WS_EX_TOPMOST` 置顶标志、蓝色识别边框像素与内部原截图颜色，再按 `Esc` 关闭并确认 `pins.json` 记录清空。
+4. **场景 4（Alt+F4 关闭钉图与 Esc 取消遮罩）**：再次钉图后用 `Alt+F4` 关闭钉图（截图历史保留），随后重新呼出遮罩按 `Esc` 取消，验证常驻遮罩多次复用与主进程存活。
+5. **场景 5（连续 8 次钉图-关闭压力循环）**：连续 8 次「呼出 → 框选 → `Ctrl+Enter` 钉图 → 校验原位尺寸与置顶 → `Esc` 关闭」，回归子引擎冷启动探活竞态、钉图标题及时设置与常驻遮罩复用稳定性，循环后无残留钉图记录且主进程存活。
+6. **场景 6（Ctrl+Z 原生撤销）**：锁定选框后按 `A` 画箭头，再按 `Ctrl+Z` 撤销并按 `Enter` 完成，校验落盘 PNG 与剪贴板均无残留红色标注像素。
+7. **场景 7（文字对话框输入不触发遮罩快捷键）**：框选后按 `T`，单击选框弹出遮罩内嵌的文字输入对话框（`showDialog` 路由，不是独立 Win32 窗口），输入 `q` 再按 `Enter`；用 `FindTitledWindow` 返回句柄确认未弹出「截图历史」窗口、剪贴板未变、遮罩仍可见，随后一次 `Esc` 即可关闭遮罩。
+8. **场景 8（框内拖拽平移不丢尺寸）**：锁定选框后确认框内为四向十字箭头且光标层不吞事件，按住选框内部拖动平移后仍为四向十字箭头，按 `Enter` 完成并校验历史索引宽高保持原框选尺寸。
+9. **场景 9（`VK_PROCESSKEY` 原生消息循环与组合串检查）**：通过 `PostMessage` 向遮罩投递 `wParam=VK_PROCESSKEY(229)`、`lParam` 携带物理扫描码 `A`（`0x1E << 16`）的 `WM_KEYDOWN` 消息，让消息经过应用原生消息循环（`TranslateMessage` 前的 `HandleBeforeTranslate`）以及 `ImmGetCompositionStringW(GCS_COMPSTR)` 组合串检查：无拼音组合串时按扫描码还原物理按键并切换标注工具，光标由四向箭头变十字准星、再次投递恢复四向箭头，最后 `Esc` 取消遮罩。该场景验证的是合成消息下的原生按键拦截边界，**不模拟真实搜狗输入法候选框**。
+10. **场景 10（文字工具激活时双击优先完成）**：手动框选 `300×200` 后按 `T` 激活文字工具（光标为十字准星），直接双击选框内部完成截图。文字工具单击本会在系统双击间隔（`GetDoubleClickTime()`）后才弹出内嵌「输入标注文字」对话框，双击须优先取消该延迟弹框并完成：断言历史落盘且遮罩隐藏（内嵌文字框随遮罩完成隐藏一并关闭）、未弹「截图历史」窗口、未创建「钉图 」前缀窗口，落盘 PNG、剪贴板图片与历史索引尺寸均为 `300×200` 且剪贴板已更新。
+
+脚本中的 `Assert-CompletedWithoutPopup` 统一通过 `Wait-For`（超时约 2 秒）轮询等待历史索引首条 ID 更新、遮罩隐藏、无可见「截图历史」与「钉图 」窗口同时成立，避免固定 `Start-Sleep` 后的瞬时断言竞态。
 
 ## 归档 Agent Note
 

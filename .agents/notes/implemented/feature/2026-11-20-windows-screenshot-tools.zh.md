@@ -14,22 +14,21 @@ Status: implemented
 
 该功能仅限 Windows，由四个部分组成，每个部分在 `desktop_multi_window` 的独立 Flutter 引擎中运行：
 
-* **截图遮罩**——一个覆盖虚拟屏幕（`GetSystemMetrics(SM_*VIRTUALSCREEN)`）的窗口，始终置顶。区域拖框、窗口模式（`EnumWindows` + `WindowFromPoint` + `PrintWindow`，能截取被遮挡的窗口）和全屏模式，可在工具栏或后加的可配置遮罩内按键中切换。完成时把 PNG 以 `CF_DIB` 写入剪贴板——由 Win32 手写，因为 Flutter 的 `Clipboard` 只带文本——并追加进历史。
+* **截图遮罩**——一个覆盖虚拟屏幕（`GetSystemMetrics(SM_*VIRTUALSCREEN)`）的窗口，始终置顶并常驻内存复用。默认区域模式下实时悬停自动识别鼠标下的组件或窗口边界（经原生 `local_transfer/screenshot_uia` 通道），单击候选框锁定，已锁定选框内部拖动平移选框、选框外拖动自由框选，拖动超过阈值即重画。光标规则：未锁定候选框、选框外空白处、激活标注工具及窗口/全屏模式为十字准星（`SystemMouseCursors.precise`）；锁定普通区域选框内且无激活标注工具时为四向移动光标（`SystemMouseCursors.move`，提示按住可平移，光标层 `HitTestBehavior.translucent` 不吞事件）。窗口模式（`EnumWindows` 查找遮罩下的目标窗口，`PrintWindow` 截取该窗口）和全屏模式，可在工具栏或可配置遮罩内按键（默认 `Q`/`W`/`E`）中切换。选框内直接标注箭头（`A`）、矩形（`R`）、椭圆（`O`）、画笔（`B`）、文字（`T`）与撤销（`Ctrl+Z`），锁定选框后的工具栏按选框下方 → 上方 → 选框内底部 → 选框内顶部顺序放置（尺寸用 `GlobalKey` 实测）。双击选框（含窗口模式选中窗口、文字工具双击，以及箭头/画笔等标注工具下原地短击形成的双击；或 `Enter` /「完成」按钮）把 PNG 以 `CF_DIB` 写入剪贴板（PNG 解码与 DIB 打包在 `Isolate.run`，Win32 剪贴板调用在主线程，因为 Flutter 的 `Clipboard` 只带文本）并追加进历史，**不弹出截图历史窗口、绝不创建钉图**；已打开的历史窗口通过 `historyChanged` 静默刷新缩略图（不 `show`、不抢焦点）。文字工具在已锁定区域选框内或已选中窗口内单击延迟到系统双击间隔（`GetDoubleClickTime()`，测试可注入 `doubleClickTimeout`）后才弹出遮罩内嵌的 `showDialog` 文字输入框（Flutter 路由而非独立 Win32 窗口；全屏模式无选框则单击立即弹框），双击优先取消该延迟弹框并完成截图；「钉图」按钮或 `Ctrl+Enter` 才执行原位原尺寸钉图。完成与钉图都会把框内标注按物理像素 1:1 合成进 PNG；钉图在子窗口首帧 `show()` 确认（`pinShown`）前保持选框外 42% 暗色蒙层与原图 1:1（`FilterQuality.none`）定格过渡及同规格蓝框，钉图显示后只撤周围蒙层，避免画面闪烁。
 * **历史**——`ScreenshotLibrary`（索引 JSON + 每条目一个 PNG，上限 20 条），在悬浮网格窗口中展示，可从遮罩、「我的 → 截图」卡片和既有原生 `HostShell` 新增的托盘菜单项进入。
-* **钉图**——`PinStore` 保存 `PinRecord`（位置、尺寸、置顶、鼠标穿透），启动时恢复为无边框置顶窗口。鼠标穿透是 `WS_EX_TRANSPARENT | WS_EX_LAYERED` 加上固定不透明 alpha，通过唯一窗口标题 → `EnumWindows` 查找来设置——因为所有钉图引擎共享同一进程 id，而 `desktop_multi_window` 的 windowId 是 UUID 而非 HWND。
-* **标注编辑器**——箭头、矩形、自由画笔、文字和序号标记叠加在图片上；点「完成」时把笔画经 `ui.PictureRecorder` 重放并把 PNG 原地重写，因此历史条目或钉图仍是同一个文件。
+* **钉图**——`PinStore` 保存 `PinRecord`（物理位置、物理宽高、置顶、鼠标穿透），启动时恢复为无边框置顶窗口（`setAsFrameless` + 原生去 `WS_THICKFRAME` 等样式实现不可缩放，不调 `setResizable(false)`），旧记录宽高为零时从 PNG 原始像素恢复；旧版无 `v: 2` 的逻辑像素坐标经 `PinStore.pins(devicePixelRatio:)` 一次性迁移后，用原生 `SetWindowPos` 按物理像素外框校准并维持置顶。钉图内侧用 `_PinBorderPainter`（`CustomPaint` 物理像素描边）画内 2/dpr 蓝色（`#2B7FFF`）+ 外 1/dpr 深色识别边框，不铺容器底色。所有钉图共享同一进程 ID，每张钉图通过 `windowManager.getId()` 获取自己的 HWND，设置鼠标穿透（`WS_EX_TRANSPARENT | WS_EX_LAYERED`）。关闭钉图可按 Esc、悬停点右上角 ×、右键「关闭」、`Alt+F4` 或托盘「关闭所有钉图」，均只移除该钉图并保留截图历史。
+* **标注编辑器**——历史条目或钉图双击打开的独立编辑器支持箭头、矩形、自由画笔、文字和序号标记，点「完成」时把笔画经 `ui.PictureRecorder` 重放并把 PNG 原地重写；框选阶段的快速标注直接在遮罩选框内完成并合成进本次输出 PNG。
 
-开关和快捷键存在 `DeviceProfile`（`screenshotEnabled`、`screenshotHotkey`，默认 `ctrl+shift+a`——刻意避开 QQ 和微信已在全局占用的 `Ctrl+Alt` 系组合）。主引擎里的 `ScreenshotService` 通过 `hotkey_manager` 对齐注册，并把开关状态经既有宿主通道推给托盘菜单；关闭即注销快捷键、隐藏入口，但钉图和历史保留——它们是用户的图片。遮罩自身的按键绑定以
-`captureKeys` 同存；该新增见 2026-11-06 的笔记。
+开关和快捷键存在 `DeviceProfile`（`screenshotEnabled`、`screenshotHotkey`，默认 `ctrl+shift+a`——刻意避开 QQ 和微信已在全局占用的 `Ctrl+Alt` 系组合）。主引擎里的 `ScreenshotService` 请 Windows 宿主通过 `local_transfer/screenshot_hotkey`（Runner `RegisterHotKey`/`check` 试注册）注册全局快捷键，并经既有宿主通道更新托盘菜单；子引擎由 Runner 直接注册 `window_manager`、`file_selector_windows`、`screen_retriever` 以及自有通道 `screenshot_uia`、`screenshot_overlay_key`（原生按键快照拦截在 `TranslateMessage` 前解决 `Ctrl+Enter` 修饰键延迟问题）。关闭截图即注销快捷键、隐藏入口，保留钉图和历史。配置中的 `captureKeys` 保存遮罩内的按键绑定。参见[Windows 截图快捷键注册与钉图](../bug-fix/2026-12-23-windows-screenshot-runtime-and-shortcut.zh.md)。
 
-UIA 控件边界吸附明确延后：没有插件提供该能力，v1 只做常规参考线选择。
+组件与窗口边界自动识别通过 Windows Runner 内的 `screenshot_uia.cpp` 实现（`IUIAutomation` + `ChildWindowFromPointEx`），不引入额外 Dart 插件。跨进程 UIA 查询在后台 `std::thread` 执行（并发上限 2、同进程窗口过滤），Dart 侧悬停节流 32ms、超时 160ms 后回退 `EnumWindows` 的 Z-order 窗口边界，所有计时器在锁定选框、隐藏或销毁时立即取消。
 
 ## Consequences
 
-* 该功能新增五个运行时依赖（`desktop_multi_window`、`window_manager`、`hotkey_manager`、`win32`、`image`，另显式声明 `ffi`）和少量手写 Win32。GDI 与剪贴板代码是最可能在特殊环境下需要关注的部分——多显示器负原点已处理，混合 DPI 以遮罩窗口自身的 DPI 近似。
+* 该功能使用 `desktop_multi_window`、`window_manager`、`win32`、`image`、`ffi` 和少量手写 Win32。GDI 与剪贴板代码是最可能在特殊环境下需要关注的部分——多显示器负原点已处理，混合 DPI 以遮罩窗口自身的 DPI 近似。
 * 钉图在功能开启时每次启动都会恢复；想去掉的用户逐个关闭钉图即可，关闭会删除其记录。
 * 快捷键字符串是 profile 数据，因此旧版本读取新版本写下的 profile 时会回退到默认值——宽容解析是刻意的。
-* Android 完全不受影响：「我的」卡片、服务和托盘入口都位于 `DevicePlatform.windows` 判断之后。
+* Android 完全不受影响：「我的」卡片和截图服务都位于 `DevicePlatform.windows` 判断之后；Windows 原生托盘中「截图历史」入口仅在截图开关开启时显示，「关闭所有钉图」常驻以便在关闭开关或鼠标穿透后仍可清理钉图，Android 无该原生托盘外壳。
 
 ## Alternatives considered
 
@@ -37,6 +36,10 @@ UIA 控件边界吸附明确延后：没有插件提供该能力，v1 只做常�
 
 **用 `tray_manager` 做历史入口。** 否决：应用已有原生通知区图标（`host_shell.cpp`）和手写菜单；第二个托盘图标是重复。只加一个菜单项和一个通道方法（`setScreenshotEnabled`、`screenshotHistory`）扩展了既有外壳。
 
-**`window_manager` 0.6.x / `hotkey_manager` 0.3.x。** 刻意回退：两个最新版都只有几天历史，且 0.6.x 把 window_manager 重写到 `nativeapi` 上，本功能用不到。0.5.2 / 0.2.3 是插件示例所针对的版本。
+**`window_manager` 0.6.x / `hotkey_manager` 0.3.x。** 选型时两个版本刚发布几天，因此采用了插件示例使用的版本。当前使用 `window_manager` 0.5.2，省去 0.6.x 引入的 `nativeapi` 迁移。Windows 宿主直接负责快捷键注册。
 
 **在引擎间传字节传图片。** 否决：每个窗口从其 `WindowConfiguration` 参数里指明的库/钉图目录自行读取 PNG——这也让钉图恢复和编辑器重开走同一条路径，并把大位图完全挡在参数通道之外。
+
+**用 UIA `ElementFromPoint` 做屏幕点命中测试找组件。** 否决：截图遮罩本身是全屏置顶窗口，`ElementFromPoint` 只会命中遮罩自己，排除本进程后永远返回空。改为先按 `EnumWindows` Z-order 找到目标窗口句柄，再用 `ElementFromHandle` 进入该窗口的 UIA 子树做按点空间剪枝遍历，并用 `ChildWindowFromPointEx` 逐级下钻原生子窗口兜底。
+
+**在 Flutter 平台线程同步执行跨进程 UIA。** 否决：目标进程无响应（消息泵卡死）时 UIA 跨进程调用会无限期阻塞平台线程，导致遮罩连 `Esc` 都无法响应。放到有并发上限的后台工作线程执行，并在 Dart 侧加超时回退。

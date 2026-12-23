@@ -11,6 +11,8 @@ add_executable(${BINARY_NAME} WIN32
   "firewall_probe.cpp"
   "host_shell.cpp"
   "main.cpp"
+  "screenshot_overlay_key.cpp"
+  "screenshot_uia.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -36,12 +38,16 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
+# ImmGetContext / ImmGetCompositionStringW for IME composition guard.
+target_link_libraries(${BINARY_NAME} PRIVATE "imm32.lib")
 # Shell_NotifyIcon, for the notification-area icon.
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
 # ITaskbarList3, for the unread overlay on the taskbar button.
 target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
 # SysFreeString, for the BSTRs the firewall COM getters hand back.
 target_link_libraries(${BINARY_NAME} PRIVATE "oleaut32.lib")
+# CLSID_CUIAutomation and IID_IUIAutomation for UI Automation region lookup.
+target_link_libraries(${BINARY_NAME} PRIVATE "uuid.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

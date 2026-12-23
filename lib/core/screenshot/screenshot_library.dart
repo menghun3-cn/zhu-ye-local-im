@@ -1,17 +1,20 @@
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'screenshot_entry.dart';
+import 'screenshot_index.dart';
 
 /// Where this Device's screenshot history lives on disk.
 ///
 /// One directory holds `index.json` plus one PNG per entry. The index is the
-/// only file rewritten often; images are write-once, so a crash mid-capture
-/// can strand a PNG but never corrupts the list — an unreferenced PNG is
-/// swept on the next [load], a referenced one that is missing is dropped
-/// from the index rather than left as a dead thumbnail.
+/// only file rewritten often; images are written atomically. Unreferenced
+/// PNGs (for example after a crash or a damaged index) are left on disk and
+/// never swept wholesale; a referenced entry whose PNG is missing is skipped
+/// rather than left as a dead thumbnail. PNG files are deleted only when
+/// explicitly removed via [remove] or evicted past [maxEntries] by [add].
 ///
 /// Bounded at [maxEntries]: adding past the cap evicts the oldest, which is
 /// also what keeps a folder of screenshots from growing without limit on a
@@ -29,26 +32,20 @@ final class ScreenshotLibrary {
   /// The index file's name inside [directory].
   static const indexFileName = 'index.json';
 
-  /// The pins' file name inside [directory].
-  static const pinsFileName = 'pins.json';
+  late final _index = ScreenshotIndex('$directory/$indexFileName');
 
-  List<ScreenshotEntry>? _entries;
-
-  /// Every entry, newest first.
-  ///
-  /// Cached per instance, which is per window engine: another window may have
-  /// added or removed entries since this one last looked, so a surface that
-  /// is about to *show* the list calls [reload] first rather than trusting
-  /// what it cached the last time it drew.
+  /// Every entry, newest first, read from disk on every call so changes made
+  /// by other window engines are immediately visible.
   Future<List<ScreenshotEntry>> entries() async {
-    final cached = _entries;
-    if (cached != null) return List.unmodifiable(cached);
-    _entries = await _load();
-    return List.unmodifiable(_entries!);
+    if (!await Directory(directory).exists()) return const [];
+    return _index.locked(() async {
+      final loaded = await _load();
+      return List<ScreenshotEntry>.unmodifiable(loaded);
+    });
   }
 
-  /// Drops the cache so the next [entries] reads the directory again.
-  void reload() => _entries = null;
+  /// Kept for call-site compatibility; [entries] always reads from disk.
+  void reload() {}
 
   /// Records [png] as a new entry and returns it.
   ///
@@ -60,8 +57,9 @@ final class ScreenshotLibrary {
     required int height,
     DateTime? at,
     String? id,
-  }) async {
+  }) => _index.locked(() async {
     final newId = id ?? _newId();
+    _checkFileName('$newId.png');
     final resolved = ScreenshotEntry(
       id: newId,
       fileName: '$newId.png',
@@ -69,22 +67,22 @@ final class ScreenshotLibrary {
       width: width,
       height: height,
     );
-    await Directory(directory).create(recursive: true);
-    await File(resolved.pathIn(directory)).writeAsBytes(png, flush: true);
-    final list = await entries();
-    _entries = [resolved, ...list];
-    if (_entries!.length > maxEntries) {
-      _entries = _entries!.sublist(0, maxEntries);
+    final list = await _load();
+    await atomicWriteBytes(File(resolved.pathIn(directory)), png);
+    final updated = [resolved, ...list];
+    final kept = updated.take(maxEntries).toList();
+    await _save(kept);
+    for (final evicted in updated.skip(maxEntries)) {
+      if (!kept.any((item) => item.fileName == evicted.fileName)) {
+        await _deleteFile(evicted.fileName);
+      }
     }
-    // Evict before saving: an entry past the cap must lose its file too, or
-    // the directory slowly fills with images nothing points at.
-    await _evict(list);
-    await _save();
     return resolved;
-  }
+  });
 
   /// Reads an entry's PNG bytes, or null when the file is gone.
   Future<Uint8List?> readPng(ScreenshotEntry entry) async {
+    if (!isSafeImageFileName(entry.fileName)) return null;
     final file = File(entry.pathIn(directory));
     if (!await file.exists()) return null;
     try {
@@ -95,79 +93,91 @@ final class ScreenshotLibrary {
   }
 
   /// Removes [entry] and its file.
-  Future<void> remove(ScreenshotEntry entry) async {
-    final list = await entries();
-    _entries = [
+  Future<void> remove(ScreenshotEntry entry) => _index.locked(() async {
+    final list = await _load();
+    final removedFiles = <String>{
       for (final item in list)
-        if (item.id != entry.id) item,
+        if (item.id == entry.id && item.fileName == entry.fileName)
+          item.fileName,
+    };
+    final remaining = [
+      for (final item in list)
+        if (item.id != entry.id || item.fileName != entry.fileName) item,
     ];
-    await _save();
-    await _deleteFile(entry.fileName);
-  }
+    await _save(remaining);
+    for (final fileName in removedFiles) {
+      if (!remaining.any((item) => item.fileName == fileName)) {
+        await _deleteFile(fileName);
+      }
+    }
+  });
 
   /// Replaces an entry's pixels in place — what the annotation editor does
   /// when the user marks up a history image.
-  Future<void> replacePng(ScreenshotEntry entry, List<int> png) async {
-    await File(entry.pathIn(directory)).writeAsBytes(png, flush: true);
-  }
+  Future<void> replacePng(ScreenshotEntry entry, List<int> png) =>
+      _index.locked(() async {
+        _checkFileName(entry.fileName);
+        await atomicWriteBytes(File(entry.pathIn(directory)), png);
+      });
 
+  /// 必须在 `_index.locked` 内调用（内部直接调用 `_index.write`，不可重入锁）。
   Future<List<ScreenshotEntry>> _load() async {
-    final file = File('$directory/$indexFileName');
-    if (!await file.exists()) {
-      await _sweepOrphans(const []);
-      return const [];
-    }
-    List<ScreenshotEntry> decoded;
+    final file = File(_index.path);
+    if (!await file.exists()) return const [];
+    final bytes = await file.readAsBytes();
+    final decoded = <ScreenshotEntry>[];
+    final seenIds = <String>{};
+    final seenFiles = <String>{};
+    var corrupted = false;
     try {
-      final raw = jsonDecode(await file.readAsString());
+      final raw = jsonDecode(utf8.decode(bytes));
       if (raw is! List) {
         throw const FormatException('the index is a JSON array');
       }
-      decoded = [
-        for (final item in raw)
-          if (item is Map)
-            ScreenshotEntry.fromJson(item.cast<String, Object?>()),
-      ];
-    } on Object {
-      // A damaged index is not worth a crash: the PNGs are still on disk and
-      // a fresh index is cheaper than a startup failure.
-      decoded = const [];
+      for (final item in raw) {
+        try {
+          if (item is! Map) {
+            throw const FormatException('a screenshot entry must be an object');
+          }
+          final entry = ScreenshotEntry.fromJson(item.cast<String, Object?>());
+          if (!seenIds.add(entry.id) || !seenFiles.add(entry.fileName)) {
+            corrupted = true;
+            continue;
+          }
+          decoded.add(entry);
+        } on FormatException {
+          corrupted = true;
+        } on TypeError {
+          corrupted = true;
+        } on ArgumentError {
+          corrupted = true;
+        }
+      }
+    } on FormatException {
+      corrupted = true;
+      decoded.clear();
+    } on TypeError {
+      corrupted = true;
+      decoded.clear();
     }
     final kept = <ScreenshotEntry>[];
     for (final entry in decoded) {
       if (await File(entry.pathIn(directory)).exists()) kept.add(entry);
     }
-    await _sweepOrphans(kept);
+    if (corrupted) {
+      // 先完整复制原文件字节做备份（失败则中止，绝不覆盖原索引），再原子写回有效记录。
+      final backup = await backupCorruptIndex(file, bytes);
+      await _save(kept);
+      developer.log(
+        '截图历史索引损坏，已备份到 ${backup.path} 并恢复 ${kept.length} 条记录',
+        name: 'screenshot',
+      );
+    }
     return kept;
   }
 
-  /// Deletes PNGs no entry points at.
-  Future<void> _sweepOrphans(List<ScreenshotEntry> kept) async {
-    final dir = Directory(directory);
-    if (!await dir.exists()) return;
-    final live = {for (final entry in kept) entry.fileName};
-    await for (final entity in dir.list()) {
-      if (entity is! File) continue;
-      final name = entity.uri.pathSegments.last;
-      if (name.endsWith('.png') && !live.contains(name)) {
-        try {
-          await entity.delete();
-        } on FileSystemException {
-          // A file another process holds is left for the next sweep.
-        }
-      }
-    }
-  }
-
-  /// Drops the files of entries evicted by the cap.
-  Future<void> _evict(List<ScreenshotEntry> previous) async {
-    final kept = {for (final e in _entries!) e.id};
-    for (final entry in previous) {
-      if (!kept.contains(entry.id)) await _deleteFile(entry.fileName);
-    }
-  }
-
   Future<void> _deleteFile(String fileName) async {
+    if (!isSafeImageFileName(fileName)) return;
     try {
       await File('$directory/$fileName').delete();
     } on FileSystemException {
@@ -175,14 +185,14 @@ final class ScreenshotLibrary {
     }
   }
 
-  Future<void> _save() async {
-    final file = File('$directory/$indexFileName');
-    await Directory(directory).create(recursive: true);
-    await file.writeAsString(
-      const JsonEncoder.withIndent('  ')
-          .convert([for (final entry in _entries!) entry.toJson()]),
-      flush: true,
-    );
+  Future<void> _save(List<ScreenshotEntry> entries) async {
+    await _index.write([for (final entry in entries) entry.toJson()]);
+  }
+
+  static void _checkFileName(String fileName) {
+    if (!isSafeImageFileName(fileName)) {
+      throw ArgumentError.value(fileName, 'fileName', '不安全的 PNG 文件名');
+    }
   }
 
   String _newId() {
