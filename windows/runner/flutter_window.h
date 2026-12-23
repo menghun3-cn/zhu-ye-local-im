@@ -28,6 +28,15 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  bool SetScreenshotHotkey(const flutter::EncodableValue* arguments,
+                           bool check_only);
+
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      hotkey_channel_;
+  int hotkey_id_ = 0;
+  UINT hotkey_modifiers_ = 0;
+  UINT hotkey_key_ = 0;
+
   // Answers kHostChannelName.
   void HandleHostMethodCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,

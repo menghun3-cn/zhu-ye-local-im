@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app/app.dart';
@@ -9,8 +8,10 @@ import 'controller_scope.dart';
 import 'feedback.dart';
 import 'home_shell.dart';
 import 'l10n/generated/app_localizations.dart';
+import 'screenshot/capture_key_names.dart';
 import 'screenshot/screenshot_service.dart';
 import 'seams.dart';
+import 'top_toast.dart';
 import 'update_notice.dart';
 import 'wechat/theme.dart';
 
@@ -50,6 +51,7 @@ class LocalTransferApp extends StatefulWidget {
 }
 
 class _LocalTransferAppState extends State<LocalTransferApp> {
+  final _home = GlobalKey();
   LocalTransferController? _controller;
   Object? _failure;
 
@@ -87,9 +89,13 @@ class _LocalTransferAppState extends State<LocalTransferApp> {
   AiRuntime? _ai;
   StreamSubscription<void>? _screenshotChanges;
   StreamSubscription<void>? _screenshotTray;
-  bool? _screenshotEnabledSeen;
-  String? _screenshotHotkeySeen;
-  Map<String, String>? _screenshotKeysSeen;
+  bool _nativeHotkeyKnown = false;
+  String? _nativeHotkeyRegistered;
+  bool _screenshotSyncRunning = false;
+  bool _screenshotSyncForcePending = false;
+  bool _screenshotSyncWakeupPending = false;
+  VoidCallback? _applyingHotkeyListener;
+  ScreenshotService? _applyingHotkeyService;
 
   @override
   void initState() {
@@ -198,55 +204,170 @@ class _LocalTransferAppState extends State<LocalTransferApp> {
       libraryPath: seams.screenshotLibraryPath,
       pinPath: seams.pinPath,
     );
-    if (service == null || !mounted) return;
+    if (service == null) return;
+    if (!mounted) {
+      await service.dispose();
+      return;
+    }
+    // 若重复进入打开流程，先退掉旧 service，避免旧实例未 dispose 时继续接收通知。
+    final previous = _screenshots;
+    if (previous != null && !identical(previous, service)) {
+      await _screenshotChanges?.cancel();
+      _screenshotChanges = null;
+      _detachApplyingListener();
+      await previous.dispose();
+      if (!mounted) {
+        await service.dispose();
+        return;
+      }
+    }
     screenshotService = service;
-    _screenshots = service;
+    setState(() => _screenshots = service);
     _screenshotChanges = controller.changes.listen((_) {
       unawaited(_syncScreenshots(controller));
     });
+    _applyingHotkeyService = service;
+    _applyingHotkeyListener = () {
+      if (!service.applyingHotkeyChange.value && mounted) {
+        unawaited(_syncScreenshots(controller));
+      }
+    };
+    service.applyingHotkeyChange.addListener(_applyingHotkeyListener!);
     _screenshotTray = seams.hostShell.screenshotHistoryRequests.listen((_) {
       unawaited(service.openHistory());
     });
     await _syncScreenshots(controller, force: true);
-    if (controller.screenshotEnabled) {
+    if (mounted && controller.screenshotEnabled) {
       unawaited(service.restorePins());
     }
+  }
+
+  void _detachApplyingListener() {
+    final listener = _applyingHotkeyListener;
+    final service = _applyingHotkeyService;
+    if (listener != null && service != null) {
+      service.applyingHotkeyChange.removeListener(listener);
+    }
+    _applyingHotkeyListener = null;
+    _applyingHotkeyService = null;
   }
 
   /// Pushes the profile's screenshot settings to the hotkey registration and
   /// the tray menu. [force] bypasses the change-detection cache, which is
   /// what startup needs because nothing has been seen yet.
+  ///
+  /// 串行 drain：任一时刻最多只有一个循环在跑。缓存记录的是「原生当前实际
+  /// 注册的键 [_nativeHotkeyRegistered]（null 表示未注册）」，每轮完成后按
+  /// 本次调用的 `enabled` 更新该缓存，再与最新控制器目标 `enabled ? hotkey : null`
+  /// 比对；不一致就继续下一轮收敛，直到原生绑定与控制器目标一致。
+  ///
+  /// 因此即使慢注销 `set(null)` 在途时用户又打开开关，`set(null)` 返回成功后
+  /// 缓存如实记为 `null`，下一轮会立刻补注册 `A`，绝不会因 `seen` 恰好等于
+  /// 目标值而漏掉补偿同步。
+  ///
+  /// 改键页执行「落盘 → 正式 set → 回滚」期间（[ScreenshotService.applyingHotkeyChange]
+  /// 为 true）只同步托盘开关，不并发发 `set`、不弹自动失败 Toast，改键结束后
+  /// 由监听回调再触发一次对齐。
   Future<void> _syncScreenshots(
     LocalTransferController controller, {
     bool force = false,
   }) async {
-    final service = _screenshots;
-    if (service == null) return;
-    final enabled = controller.screenshotEnabled;
-    final hotkey = controller.screenshotHotkey;
-    final keys = controller.screenshotCaptureKeyWire;
-    if (!force &&
-        enabled == _screenshotEnabledSeen &&
-        hotkey == _screenshotHotkeySeen &&
-        mapEquals(keys, _screenshotKeysSeen)) {
+    if (force) _screenshotSyncForcePending = true;
+    if (_screenshotSyncRunning) {
+      _screenshotSyncWakeupPending = true;
       return;
     }
-    _screenshotEnabledSeen = enabled;
-    _screenshotHotkeySeen = hotkey;
-    _screenshotKeysSeen = keys;
-    // The overlay reads its bindings from the service at capture time, so
-    // they are pushed even when nothing about the hotkey registration
-    // changed — an edited key takes effect on the next overlay, not the
-    // next restart.
-    service.captureKeys = keys;
-    await service.syncHotkey(enabled: enabled, accelerator: hotkey);
-    await widget.seams.hostShell.setScreenshotEnabled(enabled);
+    _screenshotSyncRunning = true;
+    try {
+      while (mounted) {
+        final service = _screenshots;
+        if (service == null || service.isDisposed) return;
+        // 把运行期间累积的唤醒请求消费掉：只要本轮已重读最新状态，就无需空转。
+        _screenshotSyncWakeupPending = false;
+        final keys = Map<String, String>.of(
+          controller.screenshotCaptureKeyWire,
+        );
+        service.captureKeys = keys;
+        final forceThisRound = _screenshotSyncForcePending;
+        _screenshotSyncForcePending = false;
+        if (service.applyingHotkeyChange.value) {
+          final enabled = controller.screenshotEnabled;
+          if (mounted) {
+            await widget.seams.hostShell.setScreenshotEnabled(enabled);
+          }
+          return;
+        }
+        final enabled = controller.screenshotEnabled;
+        final hotkey = controller.screenshotHotkey;
+        final desiredNative = enabled ? hotkey : null;
+        if (!forceThisRound &&
+            _nativeHotkeyKnown &&
+            desiredNative == _nativeHotkeyRegistered) {
+          return;
+        }
+        final status = await service.syncHotkeyDetailed(
+          enabled: enabled,
+          accelerator: hotkey,
+        );
+        // 只要主窗口仍在，托盘开关始终按最新 controller.screenshotEnabled 同步：
+        // 不受 superseded、旧 enabled 快照或改键路径未走 _syncScreenshots 影响；
+        // 若主窗口已销毁（!mounted），严格保持不碰托盘（窗口关闭后不复活菜单项）。
+        if (!mounted) return;
+        await widget.seams.hostShell.setScreenshotEnabled(
+          controller.screenshotEnabled,
+        );
+        if (status == HotkeySyncStatus.accepted) {
+          _nativeHotkeyKnown = true;
+          _nativeHotkeyRegistered = desiredNative;
+          // 若同步过程中目标又变了，继续下一轮收敛到最新目标。
+          continue;
+        }
+        if (status == HotkeySyncStatus.superseded) {
+          if (_screenshotSyncWakeupPending) continue;
+          return;
+        }
+        if (controller.screenshotEnabled != enabled ||
+            _screenshotSyncWakeupPending) {
+          continue;
+        }
+        if (enabled) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final context = _home.currentContext;
+            if (!mounted) return;
+            if (context != null &&
+                !service.applyingHotkeyChange.value &&
+                service.hotkeyUnavailable.value &&
+                controller.screenshotEnabled &&
+                controller.screenshotHotkey == hotkey) {
+              unawaited(
+                TopToast.show(
+                  context,
+                  '截图快捷键 ${captureHotkeyLabel(hotkey)} 不可用，请在「我的 → 截图」中更改',
+                ),
+              );
+            }
+          });
+          WidgetsBinding.instance.ensureVisualUpdate();
+        }
+        return;
+      }
+    } finally {
+      _screenshotSyncRunning = false;
+      // 循环退出瞬间若恰好落下新的同步/force 请求，补跑一次，不丢请求。
+      if ((_screenshotSyncForcePending || _screenshotSyncWakeupPending) &&
+          mounted) {
+        _screenshotSyncForcePending = false;
+        _screenshotSyncWakeupPending = false;
+        unawaited(_syncScreenshots(controller, force: true));
+      }
+    }
   }
 
   @override
   void dispose() {
     // The seams are not closed with it: this widget was handed them and does
     // not own them.
+    _detachApplyingListener();
     unawaited(_controller?.close());
     unawaited(_screenshots?.dispose());
     unawaited(_ai?.dispose());
@@ -322,7 +443,12 @@ class _LocalTransferAppState extends State<LocalTransferApp> {
   Widget _screenFor(BuildContext context) {
     final controller = _controller;
     if (controller != null) {
-      return HomeShell(seams: widget.seams, update: _update, ai: _ai);
+      return HomeShell(
+        key: _home,
+        seams: widget.seams,
+        update: _update,
+        ai: _ai,
+      );
     }
     final failure = _failure;
     if (failure != null) {

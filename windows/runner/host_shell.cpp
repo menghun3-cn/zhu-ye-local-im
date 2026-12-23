@@ -58,6 +58,7 @@ constexpr UINT kTrayCallbackMessage = WM_APP + 1;
 constexpr UINT kCommandShowWindow = 1;
 constexpr UINT kCommandScreenshotHistory = 3;
 constexpr UINT kCommandExit = 2;
+constexpr UINT kCommandCloseAllPins = 4;
 
 // "zhuye LAN transfer" -- the notification-area tooltip.
 constexpr const wchar_t kTrayTip[] =
@@ -70,6 +71,11 @@ constexpr const wchar_t kExitText[] = L"\u9000\u51fa";
 // "screenshot history"
 constexpr const wchar_t kScreenshotHistoryText[] =
     L"\u622a\u56fe\u5386\u53f2";
+// "close all pins"
+constexpr const wchar_t kCloseAllPinsText[] =
+    L"\u5173\u95ed\u6240\u6709\u9489\u56fe";
+// Pin window title prefix ("pin " in Chinese), set by PinWindow._title.
+constexpr const wchar_t kPinTitlePrefix[] = L"\u9489\u56fe ";
 
 // How long to keep looking for the already-running instance's window before
 // giving up on raising it. Long enough to cover a second launch that lands
@@ -77,6 +83,26 @@ constexpr const wchar_t kScreenshotHistoryText[] =
 // short enough that the duplicate process still leaves immediately.
 constexpr int kRaiseAttempts = 20;
 constexpr DWORD kRaiseIntervalMs = 100;
+
+BOOL CALLBACK ClosePinWindowProc(HWND window, LPARAM) {
+  DWORD owner = 0;
+  ::GetWindowThreadProcessId(window, &owner);
+  if (owner != ::GetCurrentProcessId() || !::IsWindowVisible(window)) {
+    return TRUE;
+  }
+  wchar_t title[64] = {};
+  const int length =
+      ::GetWindowTextW(
+          window, title,
+          static_cast<int>(sizeof(title) / sizeof(title[0])));
+  if (length >= 3 && title[0] == kPinTitlePrefix[0] &&
+      title[1] == kPinTitlePrefix[1] && title[2] == kPinTitlePrefix[2]) {
+    // WM_CLOSE goes through PinWindow's onWindowClose handler, which removes
+    // only that pin's record (never screenshot history) before closing.
+    ::PostMessageW(window, WM_CLOSE, 0, 0);
+  }
+  return TRUE;
+}
 
 std::wstring CurrentExecutablePath() {
   std::wstring buffer(MAX_PATH, L'\0');
@@ -567,6 +593,10 @@ void HostShell::ShowTrayMenu() {
     ::AppendMenuW(menu, MF_STRING, kCommandScreenshotHistory,
                   kScreenshotHistoryText);
   }
+  // Always reachable even when pins have click-through enabled or the global
+  // screenshot switch was turned off while pins are still on screen: the host
+  // enumerates our own pin windows directly and posts WM_CLOSE.
+  ::AppendMenuW(menu, MF_STRING, kCommandCloseAllPins, kCloseAllPinsText);
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   ::AppendMenuW(menu, MF_STRING, kCommandExit, kExitText);
 
@@ -589,6 +619,9 @@ void HostShell::ShowTrayMenu() {
       if (screenshot_history_handler_) {
         screenshot_history_handler_();
       }
+      break;
+    case kCommandCloseAllPins:
+      ::EnumWindows(&ClosePinWindowProc, 0);
       break;
     case kCommandExit:
       QuitFromTray();

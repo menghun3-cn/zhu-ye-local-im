@@ -80,10 +80,6 @@ dependencies:
   # onto nativeapi, which this feature does not need.
   window_manager: 0.5.2
 
-  # The global hotkey that summons the capture overlay from any application.
-  # Held at 0.2.x for the same reason: 0.3.x is a days-old rewrite.
-  hotkey_manager: 0.2.3
-
   # Direct Win32 access for what no plugin offers: enumerating other
   # applications' windows for window-mode capture, reading the virtual screen
   # metrics, writing a bitmap to the clipboard, and the WS_EX_TRANSPARENT

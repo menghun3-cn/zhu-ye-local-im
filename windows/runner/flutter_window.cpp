@@ -1,11 +1,17 @@
 #include "flutter_window.h"
 
 #include <flutter/standard_method_codec.h>
+#include <desktop_multi_window/desktop_multi_window_plugin.h>
+#include <file_selector_windows/file_selector_windows.h>
+#include <screen_retriever_windows/screen_retriever_windows_plugin_c_api.h>
+#include <window_manager/window_manager_plugin.h>
 
 #include <optional>
 #include <string>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "screenshot_overlay_key.h"
+#include "screenshot_uia.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -28,7 +34,45 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  screenshot_uia::RegisterChannel(flutter_controller_->engine()->messenger());
+  screenshot_overlay_key::RegisterChannel(
+      flutter_controller_->engine()->messenger(),
+      flutter_controller_->engine()->GetRegistrarForPlugin(
+          "ScreenshotOverlayKeyPlugin"));
+  // desktop_multi_window registers itself in each child engine. Only add
+  // the plugins used by the screenshot windows, never the main host.
+  DesktopMultiWindowSetWindowCreatedCallback([](void* view) {
+    if (view == nullptr) {
+      return;
+    }
+    auto engine = static_cast<flutter::FlutterViewController*>(view)->engine();
+    WindowManagerPluginRegisterWithRegistrar(
+        engine->GetRegistrarForPlugin("WindowManagerPlugin"));
+    FileSelectorWindowsRegisterWithRegistrar(
+        engine->GetRegistrarForPlugin("FileSelectorWindows"));
+    ScreenRetrieverWindowsPluginCApiRegisterWithRegistrar(
+        engine->GetRegistrarForPlugin("ScreenRetrieverWindowsPluginCApi"));
+    screenshot_uia::RegisterChannel(engine->messenger());
+    screenshot_overlay_key::RegisterChannel(
+        engine->messenger(),
+        engine->GetRegistrarForPlugin("ScreenshotOverlayKeyPlugin"));
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+
+  hotkey_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "local_transfer/screenshot_hotkey",
+          &flutter::StandardMethodCodec::GetInstance());
+  hotkey_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto& method = call.method_name();
+    if (method != "set" && method != "check") {
+      result->NotImplemented();
+      return;
+    }
+    result->Success(flutter::EncodableValue(
+        SetScreenshotHotkey(call.arguments(), method == "check")));
+  });
 
   host_shell_.Attach(GetHandle());
   // The window opens the way it was last left: maximized stays maximized.
@@ -75,10 +119,62 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+bool FlutterWindow::SetScreenshotHotkey(const flutter::EncodableValue* args,
+                                        bool check_only) {
+  if (!args || args->IsNull()) {
+    if (check_only) return false;
+    if (hotkey_id_ && !UnregisterHotKey(GetHandle(), hotkey_id_)) return false;
+    hotkey_id_ = 0;
+    return true;
+  }
+  const auto* pair = std::get_if<flutter::EncodableList>(args);
+  if (!pair || pair->size() != 2) return false;
+  const auto* mods = std::get_if<int32_t>(&(*pair)[0]);
+  const auto* vk = std::get_if<int32_t>(&(*pair)[1]);
+  if (!mods || !vk || *mods < 0 || *mods > 15) return false;
+  const UINT modifiers = static_cast<UINT>(*mods);
+  const UINT key = static_cast<UINT>(*vk);
+  // Reject chords that hijack ordinary typing or shell actions: bare
+  // Shift+letter/digit, bare Win+letter (Start menu / shell shortcuts), and
+  // Alt+F4. Ctrl and Shift+Ctrl / Alt chords remain available for letters.
+  const bool has_alt = (modifiers & 1) != 0;
+  const bool has_ctrl = (modifiers & 2) != 0;
+  const bool has_shift = (modifiers & 4) != 0;
+  const bool has_win = (modifiers & 8) != 0;
+  if (has_win) return false;
+  const bool function_key = key >= VK_F1 && key <= VK_F24;
+  const bool typing_key = (key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9');
+  if (typing_key && has_shift && !has_ctrl && !has_alt) return false;
+  if (key == VK_F4 && has_alt) return false;
+  if (!function_key && !(typing_key && modifiers)) return false;
+  if (hotkey_id_ && modifiers == hotkey_modifiers_ && key == hotkey_key_) {
+    return true;
+  }
+
+  // Reserve the replacement before releasing a working binding. Two IDs
+  // let us ignore queued WM_HOTKEY messages for the previous binding.
+  const int next_id = hotkey_id_ == 1 ? 2 : 1;
+  if (!RegisterHotKey(GetHandle(), next_id, modifiers | MOD_NOREPEAT, key)) {
+    return false;
+  }
+  if (check_only) return UnregisterHotKey(GetHandle(), next_id) != FALSE;
+  if (hotkey_id_ && !UnregisterHotKey(GetHandle(), hotkey_id_)) {
+    UnregisterHotKey(GetHandle(), next_id);
+    return false;
+  }
+  hotkey_id_ = next_id;
+  hotkey_modifiers_ = modifiers;
+  hotkey_key_ = key;
+  return true;
+}
+
 void FlutterWindow::OnDestroy() {
   // Before anything else: the notification-area icon refers to this window and
   // has to be gone by the time the window is.
   host_shell_.Detach();
+  if (hotkey_id_ && GetHandle()) UnregisterHotKey(GetHandle(), hotkey_id_);
+  hotkey_id_ = 0;
+  hotkey_channel_.reset();
 
   if (firewall_channel_) {
     firewall_channel_ = nullptr;
@@ -167,6 +263,14 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_HOTKEY && hotkey_channel_ && hotkey_id_ &&
+      wparam == static_cast<WPARAM>(hotkey_id_) &&
+      (LOWORD(lparam) & ~static_cast<UINT>(MOD_NOREPEAT)) == hotkey_modifiers_ &&
+      HIWORD(lparam) == hotkey_key_) {
+    hotkey_channel_->InvokeMethod("capture", nullptr);
+    return 0;
+  }
+
   // The host's own behaviour gets first refusal, and for a reason: a window that
   // has been closed to the notification area is hidden, not closed, and the
   // framework must not be told that a close happened when it did not.

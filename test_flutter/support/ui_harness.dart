@@ -257,7 +257,7 @@ final class TestWindow {
 
   /// [matching], restricted to this window.
   Finder within(Finder matching) =>
-      find.descendant(of: finder, matching: matching);
+      _linearDescendant(of: finder, matching: matching);
 
   /// The button showing [label], anywhere in this window.
   Finder button(String label) => _buttonShowing(finder, label);
@@ -932,9 +932,57 @@ bool conversationOffered(TestWindow window, String name) => onPage(
 /// window has open", so a test does not have to know which way it got there —
 /// and the composer, the history and the two answers are the same widgets
 /// either way.
-Finder onConversation(TestWindow window, Finder matching) => window.within(
-  find.descendant(of: find.byType(ConversationView), matching: matching),
+Finder onConversation(TestWindow window, Finder matching) => _linearDescendant(
+  of: window.within(find.byType(ConversationView)),
+  matching: matching,
 );
+
+/// Same result as `find.descendant(of: of, matching: matching)` (exclusive of
+/// [of] itself), but evaluated in linear time.
+///
+/// Flutter 3.47's built-in `descendant` filters candidates through
+/// `inner.evaluate().contains(candidate)`, and neither `evaluate()` nor
+/// `contains` memoizes a lazy descendant iterator. Nesting three or four
+/// `descendant` calls therefore re-walks the whole element tree billions of
+/// times per `tap` (50s+ of solid CPU per call). Materializing each side once
+/// per `findInCandidates` call keeps the exact set semantics at O(tree).
+Finder _linearDescendant({required Finder of, required Finder matching}) =>
+    _LinearDescendantFinder(of, matching);
+
+final class _LinearDescendantFinder extends Finder {
+  _LinearDescendantFinder(this._of, this._matching) : super(skipOffstage: true);
+
+  final Finder _of;
+  final Finder _matching;
+
+  @override
+  String get description =>
+      '${_matching.describeMatch(Plurality.many)} descending from ${_of.describeMatch(Plurality.one)}';
+
+  @override
+  Iterable<Element> findInCandidates(Iterable<Element> candidates) {
+    final scopes = _of.evaluate().toSet();
+    final targets = _matching.evaluate().toSet();
+    if (scopes.isEmpty || targets.isEmpty) return const <Element>[];
+    return candidates.where(
+      (Element candidate) =>
+          targets.contains(candidate) &&
+          _hasStrictAncestorIn(candidate, scopes),
+    );
+  }
+
+  static bool _hasStrictAncestorIn(Element element, Set<Element> scopes) {
+    var found = false;
+    element.visitAncestorElements((Element ancestor) {
+      if (scopes.contains(ancestor)) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  }
+}
 
 /// The rail's update entry in [window], as the thing to tap.
 ///

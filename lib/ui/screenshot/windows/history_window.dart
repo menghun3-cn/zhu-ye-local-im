@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
@@ -25,16 +27,32 @@ class HistoryWindow extends StatefulWidget {
   State<HistoryWindow> createState() => _HistoryWindowState();
 }
 
-class _HistoryWindowState extends State<HistoryWindow> {
+class _HistoryWindowState extends State<HistoryWindow> with WindowListener {
   ScreenshotLibrary? _library;
+  StreamSubscription<void>? _windowChanges;
   List<ScreenshotEntry> _entries = const [];
   bool _loaded = false;
+  int _revision = 0;
 
   @override
   void initState() {
     super.initState();
+    registerScreenshotWindowPing(
+      onActivate: _reload,
+      onHistoryChanged: _reload,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _enter());
   }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    unawaited(_windowChanges?.cancel());
+    super.dispose();
+  }
+
+  @override
+  void onWindowFocus() => unawaited(_reload());
 
   Future<void> _enter() async {
     await windowManager.ensureInitialized();
@@ -48,10 +66,14 @@ class _HistoryWindowState extends State<HistoryWindow> {
         await windowManager.focus();
       },
     );
+    if (!mounted) return;
+    windowManager.addListener(this);
+    _windowChanges = onWindowsChanged.listen((_) => _reload());
     await _reload();
   }
 
   Future<void> _reload() async {
+    if (!mounted) return;
     final library = _library;
     if (library == null) {
       setState(() => _loaded = true);
@@ -63,6 +85,7 @@ class _HistoryWindowState extends State<HistoryWindow> {
       setState(() {
         _entries = entries;
         _loaded = true;
+        _revision++;
       });
     }
   }
@@ -153,7 +176,9 @@ class _HistoryWindowState extends State<HistoryWindow> {
               itemBuilder: (context, index) {
                 final entry = _entries[index];
                 return _HistoryTile(
+                  key: ValueKey(entry.id),
                   entry: entry,
+                  revision: _revision,
                   library: _library!,
                   onPin: () => _pin(entry),
                   onEdit: () => _edit(entry),
@@ -169,7 +194,9 @@ class _HistoryWindowState extends State<HistoryWindow> {
 
 class _HistoryTile extends StatefulWidget {
   const _HistoryTile({
+    super.key,
     required this.entry,
+    required this.revision,
     required this.library,
     required this.onPin,
     required this.onEdit,
@@ -179,6 +206,7 @@ class _HistoryTile extends StatefulWidget {
   });
 
   final ScreenshotEntry entry;
+  final int revision;
   final ScreenshotLibrary library;
   final VoidCallback onPin;
   final VoidCallback onEdit;
@@ -192,13 +220,30 @@ class _HistoryTile extends StatefulWidget {
 
 class _HistoryTileState extends State<_HistoryTile> {
   Uint8List? _png;
+  int _loadSeq = 0;
 
   @override
   void initState() {
     super.initState();
-    widget.library.readPng(widget.entry).then((png) {
-      if (mounted && png != null) setState(() => _png = png);
-    });
+    _loadPng();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HistoryTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.revision != widget.revision ||
+        oldWidget.entry.id != widget.entry.id ||
+        oldWidget.library != widget.library) {
+      _loadPng();
+    }
+  }
+
+  Future<void> _loadPng() async {
+    final seq = ++_loadSeq;
+    final png = await widget.library.readPng(widget.entry);
+    // 用序号挡住慢的旧 readPng 晚到覆盖新图，原地 replacePng 后也能刷出新缩略图。
+    if (!mounted || seq != _loadSeq) return;
+    setState(() => _png = png);
   }
 
   @override
@@ -219,7 +264,6 @@ class _HistoryTileState extends State<_HistoryTile> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   _action(Icons.push_pin_outlined, '钉图', widget.onPin),
                   _action(Icons.edit_outlined, '标注', widget.onEdit),
@@ -235,12 +279,17 @@ class _HistoryTileState extends State<_HistoryTile> {
     );
   }
 
-  Widget _action(IconData icon, String tip, VoidCallback onTap) => IconButton(
-    icon: Icon(icon, size: 16),
-    tooltip: tip,
-    padding: EdgeInsets.zero,
-    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-    onPressed: onTap,
+  Widget _action(IconData icon, String tip, VoidCallback onTap) => Expanded(
+    child: IconButton(
+      icon: Icon(icon, size: 16),
+      tooltip: tip,
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        minimumSize: const Size(0, 32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onPressed: onTap,
+    ),
   );
 
   void _menu(Offset position) {

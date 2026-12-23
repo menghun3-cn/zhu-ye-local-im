@@ -101,10 +101,12 @@ bool isCaptureHotkey(String accelerator) {
   if (parts.isEmpty || parts.length > 5) return false;
   if (parts.any((part) => part.isEmpty)) return false;
   var sawKey = false;
+  final seenModifiers = <String>{};
   for (final part in parts) {
     if (_captureModifiers.contains(part)) {
       // A modifier after the key (`a+ctrl`) is not a binding.
       if (sawKey) return false;
+      if (!seenModifiers.add(part)) return false;
       continue;
     }
     if (sawKey) return false;
@@ -139,6 +141,52 @@ String? normalizeCaptureHotkey(String accelerator) {
   return [...modifiers, ?key].join('+');
 }
 
+/// 遮罩内固定占用的标注与撤销键，不允许改绑给 [CaptureAction]，
+/// 否则锁定选框后按 `a` 会在「切换模式」和「画箭头」之间产生歧义。
+const Set<String> reservedCaptureOverlayKeys = {
+  'a',
+  'r',
+  'o',
+  'b',
+  't',
+  'ctrl+z',
+};
+
+/// [accelerator] 规范化后是否属于遮罩保留键。
+bool isReservedCaptureOverlayKey(String accelerator) {
+  final normalized = normalizeCaptureHotkey(accelerator);
+  return normalized != null && reservedCaptureOverlayKeys.contains(normalized);
+}
+
+/// 遮罩内不允许绑定 Windows 系统自行截获的组合（开始菜单/切窗/系统菜单）。
+const Set<String> _systemOwnedOverlayKeys = {
+  'alt+f4',
+  'alt+tab',
+  'alt+space',
+  'alt+escape',
+};
+
+/// 遮罩动作实际允许落库的绑定：文法合法、非标注保留键、且不被 Windows
+/// 开始菜单/切窗等系统组合抢占。
+bool isAllowedOverlayHotkey(String accelerator) {
+  final normalized = normalizeCaptureHotkey(accelerator);
+  if (normalized == null || isReservedCaptureOverlayKey(normalized)) {
+    return false;
+  }
+  if (normalized.split('+').contains('win')) return false;
+  final parts = normalized.split('+');
+  final key = parts.last;
+  // Windows shell/system chords (Alt+F4, Alt+Tab/Shift+Alt+Tab, Alt+Space,
+  // Alt+Esc/Ctrl+Alt+Esc) must stay available to the OS even with an extra
+  // Ctrl/Shift modifier attached.
+  if (parts.contains('alt') &&
+      const {'f4', 'tab', 'space', 'escape'}.contains(key)) {
+    return false;
+  }
+  if (key == 'escape' && parts.contains('ctrl')) return false;
+  return !_systemOwnedOverlayKeys.contains(normalized);
+}
+
 bool _isCaptureKey(String key) {
   if (_isHotkeyKey(key)) return true;
   return captureKeyNames.contains(key);
@@ -160,5 +208,5 @@ bool _isHotkeyKey(String key) {
 bool _isFunctionKey(String key) {
   if (!key.startsWith('f') || key.length > 3) return false;
   final n = int.tryParse(key.substring(1));
-  return n != null && n >= 1 && n <= 24;
+  return n != null && n >= 1 && n <= 24 && key == 'f$n';
 }

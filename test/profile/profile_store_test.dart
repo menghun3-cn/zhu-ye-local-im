@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -311,4 +312,47 @@ void main() {
       expect(restored.identity.fingerprint, local.identity.fingerprint);
     });
   });
+
+  group('saveLocalProfile concurrent snapshot', () {
+    test('first save snapshots profile before its first await', () async {
+      final local = await _fresh();
+      final store = _GatedProfileStore();
+      final first = saveLocalProfile(local, store);
+      // Mutate immediately (before exportSeed's microtask completes) so a
+      // non-synchronous profile.toJson() would serialize 'f8' into save #1.
+      local.profile.screenshotHotkey = 'f8';
+      final second = saveLocalProfile(local, store);
+      await store.releaseAll();
+      await Future.wait([first, second]);
+
+      final saved = store.saved;
+      expect(saved, hasLength(2));
+      final firstProfile = saved[0]['profile']! as Map<String, Object?>;
+      final secondProfile = saved[1]['profile']! as Map<String, Object?>;
+      expect(firstProfile['screenshotHotkey'], defaultScreenshotHotkey);
+      expect(secondProfile['screenshotHotkey'], 'f8');
+    });
+  });
+}
+
+class _GatedProfileStore implements ProfileStore {
+  final saved = <Map<String, Object?>>[];
+  final _gate = Completer<void>();
+
+  Future<void> releaseAll() async {
+    if (!_gate.isCompleted) _gate.complete();
+    // Let any in-flight exportSeed continuations reach store.save first.
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  @override
+  Future<Map<String, Object?>?> load() async =>
+      saved.isEmpty ? null : saved.last;
+
+  @override
+  Future<void> save(Map<String, Object?> json) async {
+    await _gate.future;
+    saved.add(jsonDecode(jsonEncode(json)) as Map<String, Object?>);
+  }
 }

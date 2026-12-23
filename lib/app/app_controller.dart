@@ -2380,12 +2380,54 @@ final class LocalTransferController {
   bool get screenshotEnabled => _local?.profile.screenshotEnabled ?? false;
 
   /// Switches the screenshot feature on or off, and persists it.
-  Future<void> setScreenshotEnabled(bool value) async {
-    final local = _requireLocal();
-    if (local.profile.screenshotEnabled == value) return;
-    local.profile.screenshotEnabled = value;
-    await _persist();
-    _notify();
+  ///
+  /// 所有 `saveLocalProfile` 落盘统一经过这一把实例级串行锁：
+  /// 无锁 `_persist` 若在改键/回滚写盘前已用旧 profile 快照排队，晚到的
+  /// 旧快照会把磁盘重新写回新键 B（尤其回滚内存 A 不写盘时），造成重启后
+  /// 内存/磁盘/原生热键撕裂。统一走 [_profileSaveLock] 保证磁盘写入顺序
+  /// 与内存变更顺序一致。非可重入：锁内不得再调用任何同样获取本锁的方法。
+  final AsyncMutex _profileSaveLock = AsyncMutex();
+
+  Future<T> _serializedScreenshotSave<T>(Future<T> Function() body) =>
+      _profileSaveLock.run(body);
+
+  /// 原生正式注册新键失败后的兜底恢复：把内存中的截图快捷键恢复为旧键，
+  /// 随后在当前锁内**重试一次写盘**，使磁盘也回到旧键。
+  ///
+  /// 若这一次重试写盘仍然失败，内存仍保持旧键 A 并 rethrow（调用方负责
+  /// 恢复原生旧键并如实提示磁盘未写回、重启后可能回到 B），避免通用
+  /// `setScreenshotHotkey` 失败回滚把内存退回新键 B。
+  Future<void> restoreInMemoryScreenshotHotkey(String accelerator) {
+    return _serializedScreenshotSave(() async {
+      final local = _requireLocal();
+      local.profile.screenshotHotkey = accelerator;
+      _notify();
+      try {
+        await saveLocalProfile(local, _store);
+      } on Object {
+        // 保持内存为旧键 A（不退回 previous 的 B），但如实抛出写盘错误。
+        rethrow;
+      }
+    });
+  }
+
+  Future<void> setScreenshotEnabled(bool value) {
+    return _serializedScreenshotSave(() async {
+      final local = _requireLocal();
+      if (local.profile.screenshotEnabled == value) return;
+      final previous = local.profile.screenshotEnabled;
+      try {
+        local.profile.screenshotEnabled = value;
+        await saveLocalProfile(local, _store);
+      } on Object {
+        local.profile.screenshotEnabled = previous;
+        // Re-notify so hosts re-sync the system hotkey to the restored value
+        // in case a listener already synced the transient value.
+        _notify();
+        rethrow;
+      }
+      _notify();
+    });
   }
 
   /// The accelerator that summons the capture overlay.
@@ -2399,15 +2441,31 @@ final class LocalTransferController {
   /// look like the feature simply not working. The running registration is
   /// re-synced by the host that owns it — the controller only remembers the
   /// choice.
-  Future<void> setScreenshotHotkey(String accelerator) async {
-    final local = _requireLocal();
-    if (!isScreenshotHotkey(accelerator)) {
-      throw ArgumentError.value(accelerator, 'accelerator');
+  Future<void> setScreenshotHotkey(String accelerator) {
+    final normalized = normalizeCaptureHotkey(accelerator);
+    if (normalized == null ||
+        normalized != accelerator ||
+        !isScreenshotHotkey(normalized)) {
+      return Future<void>.error(
+        ArgumentError.value(accelerator, 'accelerator'),
+      );
     }
-    if (local.profile.screenshotHotkey == accelerator) return;
-    local.profile.screenshotHotkey = accelerator;
-    await _persist();
-    _notify();
+    return _serializedScreenshotSave(() async {
+      final local = _requireLocal();
+      if (local.profile.screenshotHotkey == normalized) return;
+      final previous = local.profile.screenshotHotkey;
+      try {
+        local.profile.screenshotHotkey = normalized;
+        await saveLocalProfile(local, _store);
+      } on Object {
+        // 写盘失败必须回滚内存值并保持抛错，调用方据此把系统热键也回滚到
+        // 原绑定，保证「内存、磁盘、系统注册、界面显示」四者一致。
+        local.profile.screenshotHotkey = previous;
+        _notify();
+        rethrow;
+      }
+      _notify();
+    });
   }
 
   /// The key bindings inside the capture overlay, by [CaptureAction].
@@ -2436,24 +2494,35 @@ final class LocalTransferController {
   Future<void> setScreenshotCaptureKey(
     CaptureAction action,
     String accelerator,
-  ) async {
-    final local = _requireLocal();
+  ) {
     final normalized = normalizeCaptureHotkey(accelerator);
-    if (normalized == null) {
-      throw ArgumentError.value(accelerator, 'accelerator');
-    }
-    final hotkey = normalizeCaptureHotkey(screenshotHotkey);
-    if (normalized == hotkey) {
-      throw ArgumentError.value(
-        accelerator,
-        'accelerator',
-        'equals the global hotkey',
+    if (normalized == null || !isAllowedOverlayHotkey(normalized)) {
+      return Future<void>.error(
+        ArgumentError.value(accelerator, 'accelerator'),
       );
     }
-    if (local.profile.captureKey(action) == normalized) return;
-    local.profile.setCaptureKey(action, accelerator);
-    await _persist();
-    _notify();
+    return _serializedScreenshotSave(() async {
+      final local = _requireLocal();
+      final hotkey = normalizeCaptureHotkey(screenshotHotkey);
+      if (normalized == hotkey) {
+        throw ArgumentError.value(
+          accelerator,
+          'accelerator',
+          'equals the global hotkey',
+        );
+      }
+      if (local.profile.captureKey(action) == normalized) return;
+      final previous = local.profile.captureKey(action);
+      local.profile.setCaptureKey(action, normalized);
+      try {
+        await saveLocalProfile(local, _store);
+      } on Object {
+        local.profile.setCaptureKey(action, previous);
+        _notify();
+        rethrow;
+      }
+      _notify();
+    });
   }
 
   /// Whether this app starts with the system.
@@ -4857,13 +4926,15 @@ final class LocalTransferController {
   );
 
   Future<void> _persist() async {
-    final local = _local;
-    if (local == null) return;
-    try {
-      await saveLocalProfile(local, _store);
-    } on Object catch (error) {
-      _notice('the profile could not be saved: $error');
-    }
+    await _profileSaveLock.run(() async {
+      final local = _local;
+      if (local == null) return;
+      try {
+        await saveLocalProfile(local, _store);
+      } on Object catch (error) {
+        _notice('the profile could not be saved: $error');
+      }
+    });
   }
 
   /// Reads the remembered conversation back, if there is one to read.

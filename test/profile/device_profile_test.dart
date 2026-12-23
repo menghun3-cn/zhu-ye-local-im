@@ -961,6 +961,82 @@ void main() {
         profile.setCaptureKey(CaptureAction.full, 'shift+ctrl+f7');
         expect(profile.captureKey(CaptureAction.full), 'ctrl+shift+f7');
       });
+
+      test('标注与撤销保留键不能被改绑，手改 profile JSON 也会回退默认键', () {
+        final profile = DeviceProfile(
+          self: _fp('a'),
+          alias: 'Desk',
+          platform: DevicePlatform.windows,
+        );
+        for (final reserved in ['a', 'r', 'o', 'b', 't', 'ctrl+z']) {
+          expect(
+            () => profile.setCaptureKey(CaptureAction.region, reserved),
+            throwsArgumentError,
+            reason: reserved,
+          );
+          expect(isReservedCaptureOverlayKey(reserved), isTrue);
+        }
+        expect(
+          () => profile.setCaptureKey(CaptureAction.region, 'Z+Ctrl'),
+          throwsArgumentError,
+        );
+        final json = profile.toJson();
+        json['captureKeys'] = {
+          'region': 'a',
+          'window': 'ctrl+z',
+          'full': 'o',
+          'copy': 'enter',
+          'pin': 'ctrl+enter',
+          'cancel': 'escape',
+        };
+        final restored = DeviceProfile.fromJson(json);
+        expect(restored.captureKey(CaptureAction.region), 'q');
+        expect(restored.captureKey(CaptureAction.window), 'w');
+        expect(restored.captureKey(CaptureAction.full), 'e');
+      });
+
+      test('系统抢占组合键不能改绑给遮罩动作，手改 JSON 也回退默认键', () {
+        final profile = DeviceProfile(
+          self: _fp('a'),
+          alias: 'Desk',
+          platform: DevicePlatform.windows,
+        );
+        for (final unsafe in [
+          'win+q',
+          'ctrl+win+a',
+          'alt+f4',
+          'alt+tab',
+          'alt+space',
+          'alt+escape',
+        ]) {
+          expect(
+            () => profile.setCaptureKey(CaptureAction.region, unsafe),
+            throwsArgumentError,
+            reason: unsafe,
+          );
+          expect(isAllowedOverlayHotkey(unsafe), isFalse, reason: unsafe);
+        }
+        // Alt+Enter / Alt+A 等普通 Alt 组合允许在遮罩内使用。
+        expect(isAllowedOverlayHotkey('alt+enter'), isTrue);
+        expect(isAllowedOverlayHotkey('alt+a'), isTrue);
+        expect(isAllowedOverlayHotkey('ctrl+enter'), isTrue);
+
+        final json = profile.toJson();
+        json['captureKeys'] = {
+          'region': 'win+q',
+          'window': 'alt+f4',
+          'full': 'alt+tab',
+          'copy': 'alt+space',
+          'pin': 'alt+escape',
+          'cancel': 'escape',
+        };
+        final restored = DeviceProfile.fromJson(json);
+        expect(restored.captureKey(CaptureAction.region), 'q');
+        expect(restored.captureKey(CaptureAction.window), 'w');
+        expect(restored.captureKey(CaptureAction.full), 'e');
+        expect(restored.captureKey(CaptureAction.copy), 'enter');
+        expect(restored.captureKey(CaptureAction.pin), 'ctrl+enter');
+      });
     });
   });
 
@@ -988,6 +1064,43 @@ void main() {
       expect(isScreenshotHotkey('ctrl+f99'), isFalse);
     });
 
+    test('全局热键拒绝 Win 组合、Alt+F4、裸 Shift+打字键和重复修饰符', () {
+      for (final unsafe in [
+        'shift+a',
+        'shift+1',
+        'win+d',
+        'win+alt+ctrl+shift+f5',
+        'alt+f4',
+        'ctrl+alt+f4',
+        'ctrl+alt+f4',
+        'shift+alt+f4',
+        'ctrl+ctrl+a',
+        'alt+alt+b',
+        'shift+shift+f5',
+      ]) {
+        expect(isScreenshotHotkey(unsafe), isFalse, reason: unsafe);
+      }
+      for (final safe in [
+        'ctrl+shift+a',
+        'alt+f8',
+        'shift+f1',
+        'ctrl+shift+f12',
+        'f5',
+      ]) {
+        expect(isScreenshotHotkey(safe), isTrue, reason: safe);
+      }
+      final profile = DeviceProfile(
+        self: _fp('a'),
+        alias: 'Desk',
+        platform: DevicePlatform.windows,
+      )..screenshotHotkey = 'win+d';
+      final json = profile.toJson()..['screenshotHotkey'] = 'alt+f4';
+      expect(
+        DeviceProfile.fromJson(json).screenshotHotkey,
+        defaultScreenshotHotkey,
+      );
+    });
+
     test('modifier-only, key-only-modifier-order and junk are refused', () {
       expect(isCaptureHotkey('ctrl+shift'), isFalse);
       expect(isCaptureHotkey('q+ctrl'), isFalse);
@@ -1003,6 +1116,93 @@ void main() {
       );
       expect(normalizeCaptureHotkey('q'), 'q');
       expect(normalizeCaptureHotkey('junk'), isNull);
+    });
+
+    test('isScreenshotHotkey 只接受规范顺序的小写组合', () {
+      for (final nonCanonical in [
+        'alt+shift+q',
+        'alt+ctrl+q',
+        'shift+ctrl+q',
+        'f1+shift',
+        'a+alt',
+        'ctrl+alt+shift+a+b',
+        'f01',
+        'F1',
+        'Ctrl+shift+a',
+        'CTRL+SHIFT+A',
+        'alt+f4+shift',
+      ]) {
+        expect(isScreenshotHotkey(nonCanonical), isFalse, reason: nonCanonical);
+      }
+      expect(isScreenshotHotkey('shift+alt+q'), isTrue);
+      expect(isScreenshotHotkey('ctrl+shift+alt+f5'), isTrue);
+    });
+
+    test('normalizeCaptureHotkey 规范修饰键顺序并拒绝非单主键或畸形输入', () {
+      expect(normalizeCaptureHotkey('alt+shift+q'), 'shift+alt+q');
+      expect(normalizeCaptureHotkey('alt+shift+ctrl+q'), 'ctrl+shift+alt+q');
+      expect(
+        normalizeCaptureHotkey('win+shift+alt+ctrl+q'),
+        'ctrl+shift+alt+win+q',
+      );
+      for (final invalid in [
+        'f01',
+        'f1+shift',
+        'a+alt',
+        'ctrl+ctrl+a',
+        'alt+f4+shift',
+        'ctrl+a+b',
+      ]) {
+        expect(normalizeCaptureHotkey(invalid), isNull, reason: invalid);
+      }
+    });
+
+    test('手改 JSON screenshotHotkey 为非规范形式时回退默认全局快捷键', () {
+      final base = DeviceProfile(
+        self: _fp('a'),
+        alias: 'Desk',
+        platform: DevicePlatform.windows,
+      ).toJson();
+      for (final bad in [
+        'f01',
+        'f1+shift',
+        'a+alt',
+        'alt+shift+q',
+        'ctrl+ctrl+a',
+        'win+d',
+        'alt+f4',
+        'shift+a',
+      ]) {
+        final restored = DeviceProfile.fromJson({
+          ...base,
+          'screenshotHotkey': bad,
+        });
+        expect(restored.screenshotHotkey, defaultScreenshotHotkey, reason: bad);
+      }
+      final canonical = DeviceProfile.fromJson({
+        ...base,
+        'screenshotHotkey': 'shift+alt+q',
+      });
+      expect(canonical.screenshotHotkey, 'shift+alt+q');
+    });
+
+    test('isAllowedOverlayHotkey 拒绝带额外修饰键的系统组合与 Ctrl+Esc', () {
+      for (final unsafe in [
+        'alt+f4',
+        'shift+alt+tab',
+        'ctrl+alt+tab',
+        'ctrl+alt+space',
+        'alt+escape',
+        'ctrl+alt+escape',
+        'ctrl+escape',
+        'shift+ctrl+escape',
+      ]) {
+        expect(isAllowedOverlayHotkey(unsafe), isFalse, reason: unsafe);
+      }
+      // 无修饰 Esc 是遮罩默认取消键，普通 Alt 组合也允许。
+      expect(isAllowedOverlayHotkey('escape'), isTrue);
+      expect(isAllowedOverlayHotkey('alt+enter'), isTrue);
+      expect(isAllowedOverlayHotkey('alt+a'), isTrue);
     });
   });
 
