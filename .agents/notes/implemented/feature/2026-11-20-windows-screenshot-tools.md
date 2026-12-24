@@ -49,21 +49,22 @@ Flutter engine via `desktop_multi_window`:
   ellipse (`O`), brush (`B`), text (`T`) and `Ctrl+Z` undo — with the
   toolbar placed in `below → above → insideBottom → insideTop` order using a
   `GlobalKey`-measured size. Double-clicking the selection — including a
-  selected window in window mode, a double-click under the text tool, or an
-  in-place double-tap under arrow/brush tools — (or pressing `Enter` /
+  selected window in window mode or an in-place double-tap under non-text
+  arrow/brush tools — (or pressing `Enter` /
   完成) writes the PNG to the clipboard as `CF_DIB` (PNG decoding and DIB
   packing in `Isolate.run`, Win32 clipboard calls on the main thread,
   because Flutter's `Clipboard` carries text only) and appends it to
   history, **without opening the history window and never creating a pin**;
   an already-open history window silently refreshes via `historyChanged`
-  without `show()` or focus stealing. Under the text tool inside a locked
-  region selection or selected window in window mode, a single click waits
-  for the system double-click interval (`GetDoubleClickTime()`, injectable
-  as `doubleClickTimeout` in tests) before opening the text prompt as a
-  `showDialog` route embedded in the overlay HWND (not a separate Win32
-  window; in full-screen mode with no selection, a single click prompts
-  immediately); a double-click cancels that pending prompt and finishes
-  first. Pinning happens via the 钉图 button or `Ctrl+Enter`, at the
+  without `show()` or focus stealing. Text input and text-tool double-click
+  behavior have since been superseded by Snipaste-style inline text editing:
+  under the text tool a single click immediately opens an inline `TextField`
+  at the clicked point (no modal `showDialog`, no double-click delay),
+  committed text can be dragged, selected for restyle/delete or
+  double-clicked to re-edit in place, and double-clicking blank space under
+  `T` no longer finishes the capture. See
+  [Inline text annotation and fast hierarchical auto-region](2026-12-24-screenshot-inline-text-and-auto-region.md).
+  Pinning happens via the 钉图 button or `Ctrl+Enter`, at the
   selection's original physical origin and size. Both paths composite
   inline annotations into the PNG at 1:1 physical pixels. Before the pin
   child window confirms `pinShown` after its first-frame `show()`, pinning
@@ -112,12 +113,20 @@ history survive. The profile stores the overlay's own bindings in `captureKeys`.
 See [Windows screenshot registration and pinning](../bug-fix/2026-12-23-windows-screenshot-runtime-and-shortcut.md).
 
 Control and window auto-snapping is implemented in the Windows runner's
-`screenshot_uia.cpp` (`IUIAutomation` plus `ChildWindowFromPointEx`) with no
-extra Dart plugin. Cross-process UIA queries run on a background
-`std::thread` (concurrency capped at 2, own-process windows skipped). The
-Dart overlay throttles hover probes to 32ms and falls back to `EnumWindows`
-Z-order window bounds after a 160ms timeout, cancelling all timers on lock,
-hide or dispose.
+`screenshot_uia.cpp` with no extra Dart plugin. The original single-stage
+`regionAt` path (UIA traversal on background threads, 32ms hover throttle,
+160ms fallback to `EnumWindows` window bounds, kept for legacy injected
+`regionAt` tests) has been superseded in production by a two-stage pipeline:
+an immediate Win32 `candidatesAt` HWND/bounds fast path followed by async
+UIA `refineAt` on a bounded resident MTA worker pool (`ElementFromHandleBuildCache`
+plus single-path `FindAllBuildCache` interactive-first descent returning
+`preferredIndex` for automatic convergence to the interactive control while
+unlocked and untouched by manual stepping, per-HWND quarantine and zombie
+worker slot retirement with bounded lifetime thread creation), plus wheel /
+`↑` / `↓` parent-child hierarchy switching that never overrides manual
+stepping, locked or panned selections. See
+[Inline text annotation and fast hierarchical auto-region](2026-12-24-screenshot-inline-text-and-auto-region.md).
+
 
 ## Consequences
 

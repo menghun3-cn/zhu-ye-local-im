@@ -313,6 +313,11 @@ void main() {
     Map<String, String>? overlayKeys,
     bool Function(int hwnd, bool excluded)? setCaptureExclusion,
     Duration pinReadyTimeout = const Duration(seconds: 5),
+    Future<RegionCandidateSet> Function(Offset point)? onCandidatesAt,
+    Future<RegionCandidateSet> Function(Offset point, int topHwnd)?
+    onRefineCandidates,
+    bool Function(bool enabled, int rootHwnd)? setInlineTextModeFn,
+    bool Function()? isNativeImeComposingFn,
   }) async {
     tester.view.devicePixelRatio = devicePixelRatio;
     tester.view.physicalSize = Size(
@@ -339,6 +344,10 @@ void main() {
           pinReadyTimeout: pinReadyTimeout,
           setCaptureExclusion: setCaptureExclusion ?? (hwnd, excluded) => false,
           regionAt: regionAtFuture ?? (point) async => onRegionAt?.call(point),
+          candidatesAt: onCandidatesAt,
+          refineCandidates: onRefineCandidates,
+          setInlineTextModeFn: setInlineTextModeFn,
+          isNativeImeComposingFn: isNativeImeComposingFn,
           windowAt: onWindowAt ?? (_) => null,
           beforePixels: (_) async {},
           copyToClipboardFn: (bytes) {
@@ -430,6 +439,53 @@ void main() {
     dragFromTo(manualStart, manualEnd, const Duration(seconds: 1));
     await pumpRealAsync(tester, maxSteps: 4);
     expect(find.textContaining('320 × 210'), findsOneWidget);
+  }
+
+  List<OverlayAnnotation> textItemsOf(WidgetTester tester) => find
+      .byType(CustomPaint)
+      .evaluate()
+      .map((e) => e.widget)
+      .whereType<CustomPaint>()
+      .map((w) => w.painter)
+      .whereType<OverlayAnnotationPainter>()
+      .fold<List<OverlayAnnotation>>(
+        const [],
+        (items, painter) => [
+          ...items,
+          ...painter.annotations.where(
+            (a) => a.tool == OverlayAnnotationTool.text,
+          ),
+        ],
+      );
+
+  Future<void> placeText(
+    WidgetTester tester, {
+    required Offset at,
+    required Duration ts,
+    required String content,
+  }) async {
+    const inlineField = Key('inline-text-input');
+    clickAt(at, ts);
+    await tester.pump();
+    await pumpRealAsync(
+      tester,
+      done: () => find.byKey(inlineField).evaluate().isNotEmpty,
+      maxSteps: 30,
+    );
+    await tester.enterText(find.byKey(inlineField), content);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await pumpRealAsync(
+      tester,
+      done: () =>
+          find.byKey(inlineField).evaluate().isEmpty &&
+          !find
+              .byType(EditableText)
+              .evaluate()
+              .any((e) => (e.widget as EditableText).focusNode.hasFocus),
+      maxSteps: 40,
+      settleSteps: 4,
+    );
   }
 
   Future<void> doubleClickAt(WidgetTester tester, Offset point) async {
@@ -859,22 +915,29 @@ void main() {
     await tester.pump();
     clickAt(const Offset(360, 420), const Duration(seconds: 22));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    const inlineField = Key('inline-text-input');
+    expect(find.byKey(inlineField), findsOneWidget);
+    expect(find.text('输入标注文字'), findsNothing, reason: '不再弹出模态输入对话框');
     await pumpRealAsync(
       tester,
-      done: () => find.text('输入标注文字').evaluate().isNotEmpty,
+      done: () =>
+          tester
+              .widget<TextField>(find.byKey(inlineField))
+              .focusNode
+              ?.hasFocus ==
+          true,
+      maxSteps: 40,
     );
-    expect(find.text('输入标注文字'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '重要');
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.widgetWithText(FilledButton, '确定'));
+    await tester.enterText(find.byKey(inlineField), '重要');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await pumpRealAsync(
       tester,
-      done: () => find.text('输入标注文字').evaluate().isEmpty,
+      done: () => find.byKey(inlineField).evaluate().isEmpty,
       maxSteps: 40,
       settleSteps: 8,
     );
-    expect(find.text('输入标注文字'), findsNothing);
+    expect(find.byKey(inlineField), findsNothing);
     expect(
       find.text('重要'),
       findsNothing,
@@ -1813,6 +1876,7 @@ void main() {
     final copied = <Uint8List>[];
     final nativeEnabled = <bool>[];
     final screenCaptures = <Rect>[];
+    const inlineField = Key('inline-text-input');
     mockChannels(<MethodCall>[], opened);
     messenger.setMockMethodCallHandler(nativeOverlayKeyChannel, (call) async {
       if (call.method == 'setOverlayState') {
@@ -1833,43 +1897,50 @@ void main() {
     await pumpManualSelection(tester);
     nativeEnabled.clear();
 
-    // 打开文字标注对话框。
+    // 激活文字工具后单击画布：内联输入框立即出现，无模态弹窗。
     await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
     await tester.pump();
     clickAt(const Offset(360, 420), const Duration(seconds: 22));
     await tester.pump();
+    expect(find.byKey(inlineField), findsOneWidget);
+    expect(find.text('输入标注文字'), findsNothing);
     await pumpRealAsync(
       tester,
       done: () =>
           nativeEnabled.contains(false) &&
-          find.text('输入标注文字').evaluate().isNotEmpty,
+          tester
+                  .widget<TextField>(find.byKey(inlineField))
+                  .focusNode
+                  ?.hasFocus ==
+              true,
+      maxSteps: 40,
+      settleSteps: 4,
     );
 
-    expect(find.text('输入标注文字'), findsOneWidget);
-    expect(nativeEnabled, contains(false), reason: '文字输入对话框打开时必须暂停原生全局快捷键过滤');
+    expect(nativeEnabled, contains(false), reason: '内联文字输入期间必须暂停原生全局快捷键过滤');
     final lastDisable = nativeEnabled.lastIndexOf(false);
     expect(
       nativeEnabled.sublist(lastDisable + 1),
       isNot(contains(true)),
-      reason: '对话框仍打开期间不得提前恢复原生拦截',
+      reason: '内联输入仍激活期间不得提前恢复原生拦截',
     );
 
-    // 文本框聚焦时模拟输入 'a' 并发送 Enter（IME 上屏 + 提交动作）：
-    // 若被遮罩全局快捷键截胡，enter 会触发截图完成而不是文本提交。
-    await tester.enterText(find.byType(TextField), 'a');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    // 输入 a 后按 Enter：确认文字而不触发完成截图。
+    await tester.enterText(find.byKey(inlineField), 'a');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await pumpRealAsync(
       tester,
       done: () =>
-          find.text('输入标注文字').evaluate().isEmpty &&
+          find.byKey(inlineField).evaluate().isEmpty &&
           nativeEnabled.isNotEmpty &&
           nativeEnabled.last == true,
       maxSteps: 40,
       settleSteps: 10,
     );
 
-    expect(find.text('输入标注文字'), findsNothing, reason: '回车后对话框应关闭');
-    final textAnnotations = find
+    expect(find.byKey(inlineField), findsNothing, reason: '回车后内联输入框应关闭');
+    List<String> currentTextAnnotations() => find
         .byType(CustomPaint)
         .evaluate()
         .map((e) => e.widget)
@@ -1880,11 +1951,11 @@ void main() {
         .where((a) => a.tool == OverlayAnnotationTool.text)
         .map((a) => a.text)
         .toList();
-    expect(textAnnotations, contains('a'), reason: '文字标注 a 应写入画布绘制项');
-    expect(copied, isEmpty, reason: '文字框回车绝不能触发完成截图');
-    expect(screenCaptures, isEmpty, reason: '文字框回车绝不能触发抓图');
-    expect(opened, isEmpty, reason: '文字框回车绝不能打开历史或钉图窗口');
-    expect(nativeEnabled.last, isTrue, reason: '对话框关闭后必须恢复原生快捷键过滤');
+    expect(currentTextAnnotations(), contains('a'), reason: '文字标注 a 应写入画布绘制项');
+    expect(copied, isEmpty, reason: '文字输入回车绝不能触发完成截图');
+    expect(screenCaptures, isEmpty, reason: '文字输入回车绝不能触发抓图');
+    expect(opened, isEmpty, reason: '文字输入回车绝不能打开历史或钉图窗口');
+    expect(nativeEnabled.last, isTrue, reason: '输入框关闭且焦点归还后必须恢复原生快捷键过滤');
 
     final arrowSelected = tester
         .widget<IconButton>(find.byKey(const Key('tool-arrow')))
@@ -1893,30 +1964,31 @@ void main() {
         ?.resolve({});
     expect(arrowSelected, isNot(const Color(0xFF2B7FFF)));
 
-    // 文字工具在放置后仍保持激活（可连续放置文字）；用 IME 输入保留字母组合
-    // 并通过确定按钮提交，验证控制器生命周期安全。
-    clickAt(const Offset(380, 440), const Duration(seconds: 25));
+    // 连续在另一处放置第二段文字（时间戳间隔 > 双击窗口），用 IME action 提交。
+    clickAt(const Offset(440, 480), const Duration(seconds: 25));
     await tester.pump();
     await pumpRealAsync(
       tester,
-      done: () => find.text('输入标注文字').evaluate().isNotEmpty,
+      done: () => find.byKey(inlineField).evaluate().isNotEmpty,
+      maxSteps: 30,
     );
-    expect(find.text('输入标注文字'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'abt标注');
+    expect(find.byKey(inlineField), findsOneWidget);
+    await tester.enterText(find.byKey(inlineField), 'abt标注');
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, '确定'));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await pumpRealAsync(
       tester,
-      done: () => find.text('输入标注文字').evaluate().isEmpty,
+      done: () =>
+          find.byKey(inlineField).evaluate().isEmpty &&
+          nativeEnabled.isNotEmpty &&
+          nativeEnabled.last == true,
       maxSteps: 40,
       settleSteps: 10,
     );
-    expect(
-      find.text('输入标注文字'),
-      findsNothing,
-      reason: '确定后应关闭对话框且无 disposed 异常',
-    );
+    expect(find.byKey(inlineField), findsNothing);
+    expect(currentTextAnnotations(), ['a', 'abt标注']);
     expect(copied, isEmpty);
+    expect(nativeEnabled.last, isTrue);
   });
 
   testWidgets('原生拦截状态同步：锁定选框补入 Ctrl+Z/标注键，解锁移除，隐藏后原生保持禁用', (tester) async {
@@ -1974,9 +2046,12 @@ void main() {
     expect(states.last['keys'], isEmpty);
   });
 
-  testWidgets('文字标注对话框必须等原生 setOverlayState(false) 完成后才弹出', (tester) async {
+  testWidgets('内联文字输入框立即显示，但必须等原生 setOverlayState(false) 完成后才获取键盘焦点', (
+    tester,
+  ) async {
     final disableCompleter = Completer<void>();
     var disableRequested = false;
+    const inlineField = Key('inline-text-input');
     mockChannels(<MethodCall>[], <String>[]);
     messenger.setMockMethodCallHandler(nativeOverlayKeyChannel, (call) async {
       if (call.method == 'setOverlayState' &&
@@ -1986,9 +2061,10 @@ void main() {
       }
       return true;
     });
-    addTearDown(
-      () => messenger.setMockMethodCallHandler(nativeOverlayKeyChannel, null),
-    );
+    addTearDown(() {
+      if (!disableCompleter.isCompleted) disableCompleter.complete();
+      messenger.setMockMethodCallHandler(nativeOverlayKeyChannel, null);
+    });
 
     await pumpOverlay(
       tester,
@@ -2002,30 +2078,609 @@ void main() {
     await tester.pump();
     clickAt(const Offset(360, 420), const Duration(seconds: 22));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
     await pumpRealAsync(tester, done: () => disableRequested, maxSteps: 15);
     expect(disableRequested, isTrue);
-    // 原生尚未确认关闭拦截，对话框绝不能提前出现。
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('输入标注文字'), findsNothing);
+
+    expect(find.byKey(inlineField), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byKey(inlineField)).focusNode?.hasFocus,
+      isFalse,
+      reason: '原生拦截仍开启时输入框不能拿焦点，否则首字母会被吞',
+    );
 
     disableCompleter.complete();
     await pumpRealAsync(
       tester,
-      done: () => find.text('输入标注文字').evaluate().isNotEmpty,
-      maxSteps: 30,
+      done: () =>
+          tester
+              .widget<TextField>(find.byKey(inlineField))
+              .focusNode
+              ?.hasFocus ==
+          true,
+      maxSteps: 40,
     );
-    expect(find.text('输入标注文字'), findsOneWidget);
+    expect(find.byKey(inlineField), findsOneWidget);
 
-    // 关闭对话框以便 tearDown 干净销毁。
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    // 真实键盘输入后内联输入框拿到焦点、原生拦截已关闭，字母不被截胡。
+    // 注意 Windows 键盘插件在测试里不上屏字母字符，故用输入法通道上屏与真实按键路径配合验证。
+    await tester.enterText(find.byKey(inlineField), 'q');
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(find.byKey(inlineField)).controller?.text,
+      'q',
+    );
+    // 第一次 Esc 只取消当前内联输入（丢弃文字、不关闭遮罩），第二次 Esc 才退出截图。
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await pumpRealAsync(
       tester,
-      done: () => find.text('输入标注文字').evaluate().isEmpty,
-      maxSteps: 30,
+      done: () =>
+          find.byKey(inlineField).evaluate().isEmpty &&
+          find.byKey(const Key('selection-size-badge')).evaluate().isNotEmpty,
+      maxSteps: 40,
+      settleSteps: 4,
     );
+    expect(find.byKey(inlineField), findsNothing);
+    expect(find.byKey(const Key('selection-size-badge')), findsOneWidget);
+    expect(textItemsOf(tester), isEmpty, reason: 'Esc 取消内联编辑不应留下未确认的文字标注');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await pumpRealAsync(tester, done: overlayResetAfterHide, maxSteps: 40);
+    expect(overlayResetAfterHide(), isTrue);
   });
 
+  group('自动识别候选栈与层级切换', () {
+    const buttonRect = Rect.fromLTRB(220, 200, 360, 244); // 140×44
+    const groupRect = Rect.fromLTRB(200, 180, 420, 300); // 220×120
+    const panelRect = Rect.fromLTRB(160, 150, 500, 380); // 340×230
+    const windowRect = Rect.fromLTRB(100, 100, 900, 700); // 800×600
+    final anchor = const Offset(280, 220);
+
+    RegionCandidateSet setOf(List<Rect> rects, {int hwnd = 777}) =>
+        RegionCandidateSet(
+          rects: rects,
+          queryPoint: anchor,
+          windowHwnd: hwnd,
+          windowBounds: windowRect,
+        );
+
+    Future<void> scrollAt(WidgetTester tester, Offset local, double dy) async {
+      final scrollPointer = TestPointer(77, PointerDeviceKind.mouse);
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.addPointer(location: local),
+      );
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        PointerHoverEvent(
+          position: local,
+          pointer: 77,
+          kind: PointerDeviceKind.mouse,
+        ),
+      );
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.scroll(Offset(0, dy)),
+      );
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.removePointer(),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('candidatesAt 快路径立即高亮最小候选且不经过 160ms 超时回退', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      final candidatesCalls = <Offset>[];
+      var refineCalls = 0;
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (point) async {
+          candidatesCalls.add(point);
+          return setOf([windowRect, buttonRect]);
+        },
+        onRefineCandidates: (_, _) async {
+          refineCalls++;
+          return setOf([windowRect, panelRect, groupRect, buttonRect]);
+        },
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('140 × 44').evaluate().isNotEmpty,
+        maxSteps: 30,
+        settleSteps: 2,
+      );
+      expect(find.textContaining('140 × 44'), findsOneWidget);
+      expect(candidatesCalls, isNotEmpty);
+      expect(candidatesCalls.last, anchor);
+
+      // 等精化返回后：候选层级已扩充，但当前高亮的按钮选框保持不跳动。
+      await pumpRealAsync(tester, done: () => refineCalls >= 1, maxSteps: 60);
+      await pumpRealAsync(tester, maxSteps: 6);
+      expect(find.textContaining('140 × 44'), findsOneWidget);
+    });
+
+    testWidgets('精化合并层级后当前选框不跳，滚轮上下循环切换父子层级且不重新发查询', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      var candidatesCalls = 0;
+      var refineCalls = 0;
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (_) async {
+          candidatesCalls++;
+          return setOf([windowRect, buttonRect]);
+        },
+        onRefineCandidates: (_, _) async {
+          refineCalls++;
+          return setOf([
+            windowRect,
+            panelRect,
+            groupRect,
+            buttonRect,
+          ], hwnd: 777);
+        },
+      );
+      await pumpRealAsync(
+        tester,
+        done: () =>
+            refineCalls >= 1 &&
+            find.textContaining('滚轮切层级').evaluate().isNotEmpty,
+        maxSteps: 60,
+        settleSteps: 4,
+      );
+      expect(find.textContaining('140 × 44'), findsOneWidget);
+      final callsBeforeScroll = candidatesCalls;
+
+      // 向下滚：子按钮 → GroupBox 220×120 → Panel 340×230 → 窗口 800×600 → 回到按钮。
+      await scrollAt(tester, anchor, 120);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+      await scrollAt(tester, anchor, 120);
+      expect(find.textContaining('340 × 230'), findsOneWidget);
+      await scrollAt(tester, anchor, 120);
+      expect(find.textContaining('800 × 600'), findsOneWidget);
+      await scrollAt(tester, anchor, 120);
+      expect(find.textContaining('140 × 44'), findsOneWidget);
+
+      // 向上滚：直接回到窗口/最大层，再向下回到按钮。
+      await scrollAt(tester, anchor, -120);
+      expect(find.textContaining('800 × 600'), findsOneWidget);
+      await scrollAt(tester, anchor, 120);
+      expect(find.textContaining('140 × 44'), findsOneWidget);
+      expect(candidatesCalls, callsBeforeScroll, reason: '切换层级不应重新发起慢查询');
+    });
+
+    testWidgets('方向键上下与原生 keyDown up/down 均可切换层级；方向键已绑定动作时不抢占', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (_) async => setOf([windowRect, buttonRect]),
+        onRefineCandidates: (_, _) async =>
+            setOf([windowRect, groupRect, buttonRect]),
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('140 × 44').evaluate().isNotEmpty,
+        maxSteps: 60,
+        settleSteps: 8,
+      );
+      // 给候选栈时间完成精化合并（_hoverCandidates 已扩到 3 层）。
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('滚轮切层级').evaluate().isNotEmpty,
+        maxSteps: 60,
+        settleSteps: 4,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await pumpRealAsync(tester, maxSteps: 4);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'local_transfer/screenshot_overlay_key',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('keyDown', <String, Object?>{'key': 'down'}),
+        ),
+        (_) {},
+      );
+      await pumpRealAsync(tester, maxSteps: 4);
+      expect(find.textContaining('800 × 600'), findsOneWidget);
+
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'local_transfer/screenshot_overlay_key',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('keyDown', <String, Object?>{'key': 'up'}),
+        ),
+        (_) {},
+      );
+      await pumpRealAsync(tester, maxSteps: 4);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+    });
+
+    testWidgets('锁定候选后滚轮仍可切换已识别层级；拖动平移后清空层级不再响应滚轮', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (_) async => setOf([windowRect, buttonRect]),
+        onRefineCandidates: (_, _) async =>
+            setOf([windowRect, groupRect, buttonRect]),
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('140 × 44').evaluate().isNotEmpty,
+        maxSteps: 30,
+      );
+      await pumpRealAsync(tester, maxSteps: 25);
+      await scrollAt(tester, anchor, 120);
+      expect(
+        find.textContaining('220 × 120'),
+        findsOneWidget,
+        reason: '锁定前滚到父层',
+      );
+
+      clickAt(anchor, const Duration(seconds: 10));
+      await pumpRealAsync(tester, maxSteps: 6);
+      expect(
+        find.byKey(const Key('tool-arrow')),
+        findsOneWidget,
+        reason: '已锁定显示完整工具栏',
+      );
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+      // 锁定态未激活工具时：滚轮继续在已识别层级内切换，无需重新发查询。
+      await scrollAt(tester, anchor, 120);
+      expect(find.textContaining('800 × 600'), findsOneWidget);
+      await scrollAt(tester, anchor, -120);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+
+      // 激活工具时不响应层级滚轮（避免与标注工具冲突）。
+      await tester.tap(find.byKey(const Key('tool-arrow')));
+      await tester.pump();
+      await scrollAt(tester, anchor, 120);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('tool-arrow')));
+      await tester.pump();
+
+      // 锁定态内部按住拖动平移后，候选层级栈被清空，再滚轮不再改变尺寸。
+      dragFromTo(
+        anchor,
+        anchor + const Offset(40, 20),
+        const Duration(seconds: 12),
+      );
+      await pumpRealAsync(tester, maxSteps: 6);
+      await scrollAt(tester, anchor + const Offset(40, 20), 120);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+      expect(find.textContaining('800 × 600'), findsNothing);
+    });
+
+    testWidgets('鼠标移开后迟到的精化不污染新位置候选层级', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      final refineCompleter = Completer<RegionCandidateSet>();
+      var anchorRefineStarted = false;
+      const otherButton = Rect.fromLTRB(620, 420, 750, 468); // 130×48
+      const otherWindow = Rect.fromLTRB(560, 380, 1000, 680);
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (point) async {
+          if ((point - anchor).distance < 20) {
+            return RegionCandidateSet(
+              rects: const [windowRect, buttonRect],
+              queryPoint: point,
+              windowHwnd: 777,
+              windowBounds: windowRect,
+            );
+          }
+          return RegionCandidateSet(
+            rects: const [otherWindow, otherButton],
+            queryPoint: point,
+            windowHwnd: 778,
+            windowBounds: otherWindow,
+          );
+        },
+        onRefineCandidates: (point, _) {
+          if ((point - anchor).distance < 20) {
+            anchorRefineStarted = true;
+            return refineCompleter.future;
+          }
+          return Future.value(
+            RegionCandidateSet(rects: const [otherButton], queryPoint: point),
+          );
+        },
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('140 × 44').evaluate().isNotEmpty,
+        maxSteps: 30,
+      );
+      // 移到新位置前先推进超过调度延迟，使第一次 refine 真正在途。
+      await tester.pump(const Duration(milliseconds: 200));
+      await pumpRealAsync(tester, maxSteps: 10);
+      expect(anchorRefineStarted, isTrue, reason: '旧位置 UIA 精化已发出并在途');
+
+      // 移出原按钮区域到新按钮中心（原按钮 220..360×200..244，新点 680,444）。
+      pointerHover(const Offset(680, 444), const Duration(seconds: 5));
+      await tester.pump();
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('130 × 48').evaluate().isNotEmpty,
+        maxSteps: 30,
+      );
+      expect(find.textContaining('130 × 48'), findsOneWidget);
+      expect(find.textContaining('140 × 44'), findsNothing);
+
+      // 旧位置迟到的精化返回也不能把旧层级塞回当前候选栈。
+      if (!refineCompleter.isCompleted) {
+        refineCompleter.complete(
+          setOf([windowRect, panelRect, groupRect, buttonRect]),
+        );
+      }
+      await pumpRealAsync(tester, maxSteps: 10);
+      expect(find.textContaining('220 × 120'), findsNothing);
+      expect(find.textContaining('340 × 230'), findsNothing);
+      expect(find.textContaining('130 × 48'), findsOneWidget);
+    });
+
+    testWidgets('旧位置迟到的精化返回空列表不触发清空或多余重试', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      final firstCompleter = Completer<RegionCandidateSet>();
+      var firstCalls = 0;
+      var secondCalls = 0;
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (point) async {
+          if ((point - anchor).distance < 20) {
+            return setOf(const [windowRect, buttonRect]);
+          }
+          return setOf(const [windowRect, groupRect], hwnd: 778);
+        },
+        onRefineCandidates: (point, _) {
+          if ((point - anchor).distance < 20) {
+            firstCalls++;
+            return firstCompleter.future;
+          }
+          secondCalls++;
+          return Future.value(setOf(const [windowRect, groupRect], hwnd: 778));
+        },
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('140 × 44').evaluate().isNotEmpty,
+        maxSteps: 30,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      await pumpRealAsync(tester, maxSteps: 10);
+      expect(firstCalls, 1);
+
+      const otherPoint = Offset(410, 250);
+      pointerHover(otherPoint, const Duration(seconds: 5));
+      await tester.pump();
+      await pumpRealAsync(tester, done: () => secondCalls >= 1, maxSteps: 40);
+      expect(secondCalls, 1);
+
+      firstCompleter.complete(
+        RegionCandidateSet(rects: const [], queryPoint: anchor),
+      );
+      // 推进超过旧 epoch 空结果的重试窗口（260ms），旧空回包也不得重试或清空新候选。
+      await tester.pump(const Duration(milliseconds: 400));
+      await pumpRealAsync(tester, maxSteps: 15);
+      expect(firstCalls, 1, reason: '旧 epoch 的空精化结果绝不能再排重试');
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+    });
+
+    testWidgets('切到父层后光标在选框内微移保持当前层级，移出父层后恢复子组件识别', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      var candidatesCalls = 0;
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (point) async {
+          candidatesCalls++;
+          return RegionCandidateSet(
+            rects: [
+              windowRect,
+              buttonRect,
+              if ((point - anchor).distance < 10) groupRect else buttonRect,
+            ],
+            queryPoint: point,
+            windowHwnd: 777,
+            windowBounds: windowRect,
+          );
+        },
+        onRefineCandidates: (point, _) async =>
+            setOf(const [windowRect, groupRect, buttonRect]),
+      );
+      await pumpRealAsync(
+        tester,
+        done: () =>
+            find.textContaining('140 × 44').evaluate().isNotEmpty &&
+            find.textContaining('滚轮切层级').evaluate().isNotEmpty,
+        maxSteps: 60,
+        settleSteps: 4,
+      );
+
+      await scrollAt(tester, anchor, 120);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+      final callsAfterScroll = candidatesCalls;
+
+      // 在父层（200..420 × 180..300）内部微移 20px（<64px 阈值且未移出选框）不重新识别。
+      await tester.pump(const Duration(milliseconds: 80));
+      pointerHover(anchor + const Offset(20, 10), const Duration(seconds: 10));
+      await tester.pump(const Duration(milliseconds: 80));
+      await pumpRealAsync(tester, maxSteps: 10);
+      expect(candidatesCalls, callsAfterScroll);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+
+      // 移到父层外（480, 300 超出当前选框）恢复识别。
+      pointerHover(const Offset(480, 300), const Duration(seconds: 11));
+      await tester.pump(const Duration(milliseconds: 80));
+      await pumpRealAsync(
+        tester,
+        done: () => candidatesCalls > callsAfterScroll,
+        maxSteps: 40,
+      );
+      expect(candidatesCalls, greaterThan(callsAfterScroll));
+    });
+
+    testWidgets('手动滚轮切到父层后，在父层内微移（原按钮外）并单击锁定仍保持父层尺寸', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      const tinyChild = Rect.fromLTRB(
+        305,
+        244,
+        345,
+        268,
+      ); // 40×24，在 buttonRect 下方
+      var candidatesCalls = 0;
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (point) async {
+          candidatesCalls++;
+          return RegionCandidateSet(
+            rects: const [windowRect, buttonRect, tinyChild],
+            queryPoint: point,
+            windowHwnd: 777,
+            windowBounds: windowRect,
+          );
+        },
+        onRefineCandidates: (_, _) async =>
+            setOf(const [windowRect, groupRect, buttonRect]),
+      );
+      await pumpRealAsync(
+        tester,
+        done: () =>
+            find.textContaining('140 × 44').evaluate().isNotEmpty &&
+            find.textContaining('滚轮切层级').evaluate().isNotEmpty,
+        maxSteps: 60,
+        settleSteps: 4,
+      );
+
+      // 滚轮向上切到 GroupBox 220×120（若精化尚未展开 groupRect 则多等一拍）。
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('滚轮切层级').evaluate().isNotEmpty,
+        maxSteps: 40,
+        settleSteps: 2,
+      );
+      await scrollAt(tester, anchor, 120);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+      final callsAfterScroll = candidatesCalls;
+
+      // 移到 GroupBox 内部、但已在原按钮 buttonRect 之外的新位置 (320, 256)：
+      // 若手动切层保持失效，快路径会重查并把选框缩成 tinyChild 40×24。
+      const movedPoint = Offset(320, 256);
+      await tester.pump(const Duration(milliseconds: 80));
+      pointerHover(movedPoint, const Duration(seconds: 20));
+      await tester.pump(const Duration(milliseconds: 100));
+      await pumpRealAsync(tester, maxSteps: 8);
+      expect(
+        find.textContaining('220 × 120'),
+        findsOneWidget,
+        reason: '手动切层后在当前选框内微移不得缩回更小子组件',
+      );
+      expect(candidatesCalls, callsAfterScroll, reason: '选框内微移不触发重复快路径查询');
+
+      clickAt(movedPoint, const Duration(seconds: 21));
+      await pumpRealAsync(
+        tester,
+        done: () => find.byKey(const Key('tool-arrow')).evaluate().isNotEmpty,
+        maxSteps: 20,
+      );
+      expect(find.byKey(const Key('tool-arrow')), findsOneWidget);
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+      expect(find.textContaining('40 × 24'), findsNothing);
+    });
+
+    testWidgets('慢 UIA 精化在途时选框内微移不自我取消也不并发重发，完成后尾随补查到最新点', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      final firstCompleter = Completer<RegionCandidateSet>();
+      final secondCompleter = Completer<RegionCandidateSet>();
+      final refinePoints = <Offset>[];
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (point) async => RegionCandidateSet(
+          rects: const [windowRect, buttonRect],
+          queryPoint: point,
+          windowHwnd: 777,
+          windowBounds: windowRect,
+        ),
+        onRefineCandidates: (point, _) {
+          refinePoints.add(point);
+          if (refinePoints.length == 1) return firstCompleter.future;
+          if (refinePoints.length == 2) return secondCompleter.future;
+          return Future.value(setOf(const [windowRect, groupRect, buttonRect]));
+        },
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('140 × 44').evaluate().isNotEmpty,
+        maxSteps: 40,
+        settleSteps: 4,
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      await pumpRealAsync(tester, maxSteps: 6);
+      expect(refinePoints, hasLength(1), reason: '首次精化已进入在途状态');
+
+      // 步骤 A：在 buttonRect（220..360 × 200..244）内微移约 18px（<24px 且 >16px），
+      // 不离开选框、不递增 epoch；在途期间绝不并发发第二个 refine。
+      const microPoint = Offset(298, 224);
+      await tester.pump(const Duration(milliseconds: 40));
+      pointerHover(microPoint, const Duration(seconds: 30));
+      await tester.pump(const Duration(milliseconds: 120));
+      await pumpRealAsync(tester, maxSteps: 8);
+      expect(refinePoints, hasLength(1), reason: '同一选框内微移期间不得并发发起第二次精化');
+
+      firstCompleter.complete(setOf(const [windowRect, groupRect, buttonRect]));
+      await pumpRealAsync(
+        tester,
+        done: () => refinePoints.length >= 2,
+        maxSteps: 40,
+      );
+      expect(
+        refinePoints,
+        hasLength(2),
+        reason: '首次精化完成后必须按 _lastQueryPhysical 触发一次尾随补查',
+      );
+      expect((refinePoints[1] - microPoint).distance, lessThan(1));
+
+      // 步骤 B：第二次精化在途时再在 buttonRect 内移动 >24px（仍在选框内），
+      // 旧锚点结果返回后不得把选框拽回旧点，且应针对最新位置尾随补查。
+      const farPoint = Offset(342, 236); // 距 microPoint ~46px，仍在 buttonRect 内
+      await tester.pump(const Duration(milliseconds: 40));
+      pointerHover(farPoint, const Duration(seconds: 35));
+      await tester.pump(const Duration(milliseconds: 120));
+      await pumpRealAsync(tester, maxSteps: 8);
+      expect(refinePoints, hasLength(2), reason: '第二次在途期间同样不并发重发');
+
+      secondCompleter.complete(
+        setOf(const [windowRect, groupRect, buttonRect]),
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => refinePoints.length >= 3,
+        maxSteps: 40,
+      );
+      expect(refinePoints, hasLength(3), reason: '偏离旧锚点 >24px 完成后应尾随补查最新点');
+      expect((refinePoints[2] - farPoint).distance, lessThan(1));
+    });
+  });
   testWidgets('钉图写库失败时明确提示已写入剪贴板和历史，不误报剪贴板占用或诱导重试', (tester) async {
     final opened = <String>[];
     final copied = <Uint8List>[];
@@ -2212,6 +2867,75 @@ void main() {
     );
     await pumpRealAsync(tester, maxSteps: 4);
     expect(cursorAtRegion(), SystemMouseCursors.move);
+  });
+
+  testWidgets('内联文字确认后即使桌面静止不再产生新帧，快捷键拦截也会在限时内恢复且 A/Enter 立即可用', (
+    tester,
+  ) async {
+    mockChannels(<MethodCall>[], <String>[]);
+    await pumpOverlay(
+      tester,
+      screenCaptures: [],
+      copied: [],
+      onRegionAt: (_) => null,
+    );
+    await pumpManualSelection(tester);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.pump();
+    clickAt(const Offset(440, 420), const Duration(seconds: 20));
+    await pumpRealAsync(
+      tester,
+      done: () =>
+          find.byKey(const Key('inline-text-input')).evaluate().isNotEmpty,
+      maxSteps: 20,
+    );
+    await tester.enterText(find.byKey(const Key('inline-text-input')), 'ok');
+    await tester.pump();
+
+    // 模拟真实桌面：按下 Enter 提交文字后画面静止，不再有任何 pointer/key 事件。
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(find.byKey(const Key('inline-text-input')), findsNothing);
+
+    // 只推进真实时钟让 Timer 触发，但不 pump 任何新帧：必须靠非帧回调恢复原生拦截。
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    );
+    await tester.pump();
+
+    Future<bool?> sendNativeKey(String key) async {
+      Object? reply;
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'local_transfer/screenshot_overlay_key',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('keyDown', <String, Object?>{'key': key}),
+        ),
+        (data) {
+          reply = data == null
+              ? null
+              : const StandardMethodCodec().decodeEnvelope(data);
+        },
+      );
+      await tester.pump();
+      return reply is bool ? reply as bool : null;
+    }
+
+    // 工具处于 T（文字）时按一次 A 应切到箭头（工具仍激活），再按一次 A 退出到无工具。
+    expect(await sendNativeKey('a'), isTrue);
+    final cursorFinder = find.byKey(const Key('selection-cursor-region'));
+    expect(
+      tester.widget<MouseRegion>(cursorFinder).cursor,
+      SystemMouseCursors.precise,
+      reason: '静止桌面下 Enter 提交文字后按 A 必须被拦截为切换箭头工具，不能被 routePending 吞掉',
+    );
+
+    // 切回无工具态，模拟两次按 A 后光标恢复四向十字箭头。
+    expect(await sendNativeKey('a'), isTrue);
+    expect(
+      tester.widget<MouseRegion>(cursorFinder).cursor,
+      SystemMouseCursors.move,
+    );
   });
 
   testWidgets('WDA 截图排除生效时抓图阶段不隐藏遮罩，完成后才隐藏且不弹任何窗口', (tester) async {
@@ -2412,11 +3136,14 @@ void main() {
     pointerUp(pointAt(segments), startTime + const Duration(milliseconds: 40));
   }
 
-  testWidgets('文字工具（T）激活时双击选框直接完成：写剪贴板和历史、不弹文字框也不弹历史窗、不建钉图', (tester) async {
+  testWidgets('文字工具（T）激活时单击立即内联输入，不触发双击完成，确认文字后再按 Enter 完成且不弹历史窗', (
+    tester,
+  ) async {
     final managerCalls = <MethodCall>[];
     final opened = <String>[];
     final copied = <Uint8List>[];
     final screenCaptures = <Rect>[];
+    const inlineField = Key('inline-text-input');
     mockChannels(managerCalls, opened);
     await pumpOverlay(
       tester,
@@ -2428,19 +3155,65 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
     await tester.pump();
-    await doubleClickAt(tester, const Offset(460, 450));
+    clickAt(const Offset(460, 450), const Duration(seconds: 30));
+    await tester.pump();
+    expect(find.byKey(inlineField), findsOneWidget);
+    expect(find.textContaining('Enter 完成'), findsOneWidget);
+
+    await tester.enterText(find.byKey(inlineField), 'hello');
+    await tester.pump();
+    // 点在输入框外快速连点（460+130=590 超出输入框宽度 480 范围，仍在选框内），
+    // 第一次点击先提交当前文字、第二次开启新输入，绝不能触发双击完成截图。
+    clickAt(
+      const Offset(590, 500),
+      const Duration(seconds: 30, milliseconds: 80),
+    );
+    await tester.pump();
+    clickAt(
+      const Offset(590, 500),
+      const Duration(seconds: 30, milliseconds: 140),
+    );
+    await tester.pump();
+    expect(copied, isEmpty, reason: 'T 工具下单击/双击不得误触发完成截图');
+
+    await pumpRealAsync(
+      tester,
+      done: () => textItemsOf(tester).isNotEmpty,
+      maxSteps: 40,
+      settleSteps: 6,
+    );
+    // 第一段（输入了 hello）被点击外空白提交保留。
+    expect(textItemsOf(tester).any((a) => a.text == 'hello'), isTrue);
+    expect(textItemsOf(tester).length, lessThanOrEqualTo(2));
+
+    // 先退出当前可能新开的空输入框（空文字确认后无新增标注），回到非输入态。
+    if (find.byKey(inlineField).evaluate().isNotEmpty) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await pumpRealAsync(
+        tester,
+        done: () => find.byKey(inlineField).evaluate().isEmpty,
+        maxSteps: 40,
+        settleSteps: 4,
+      );
+    }
+    await pumpRealAsync(
+      tester,
+      done: () => !find
+          .byType(EditableText)
+          .evaluate()
+          .any((e) => (e.widget as EditableText).focusNode.hasFocus),
+      maxSteps: 40,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await pumpRealAsync(
       tester,
       done: overlayResetAfterHide,
       maxSteps: 120,
       settleSteps: 8,
     );
-    // 继续推进远超 200ms doubleClickTimeout 的假时钟，确认延迟弹框 Timer 已彻底取消。
-    await tester.pump(const Duration(milliseconds: 500));
-    await pumpRealAsync(tester, maxSteps: 6);
 
-    expect(find.text('输入标注文字'), findsNothing);
-    expect(opened, isEmpty, reason: '双击完成不弹历史窗或钉图窗');
+    expect(find.byKey(inlineField), findsNothing);
+    expect(opened, isEmpty, reason: '完成不弹历史窗或钉图窗');
     expect(copied, hasLength(1));
     expect(screenCaptures, [const Rect.fromLTRB(300, 360, 620, 570)]);
     expect(overlayResetAfterHide(), isTrue);
@@ -2448,15 +3221,12 @@ void main() {
       () => ScreenshotLibrary(directory.path).entries(),
     );
     expect(entries, hasLength(1));
-    final pins = await tester.runAsync(
-      () => PinStore('${directory.path}/pins').pins(),
-    );
-    expect(pins, isEmpty);
   });
 
-  testWidgets('文字工具单击延迟弹框：200ms 窗口内不弹框，超过窗口后弹出输入框', (tester) async {
+  testWidgets('文字工具单击立即原位出现内联输入框（无 200ms 延迟、非模态对话框）', (tester) async {
     final opened = <String>[];
     final copied = <Uint8List>[];
+    const inlineField = Key('inline-text-input');
     mockChannels(<MethodCall>[], opened);
     await pumpOverlay(
       tester,
@@ -2471,33 +3241,29 @@ void main() {
     clickAt(const Offset(360, 420), const Duration(seconds: 22));
     await tester.pump();
 
-    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(inlineField), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('输入标注文字'), findsNothing);
+    final topLeft = tester.getTopLeft(
+      find.byKey(const Key('inline-text-container')),
+    );
+    expect((topLeft.dx - 360).abs(), lessThanOrEqualTo(6));
+    expect((topLeft.dy - 420).abs(), lessThanOrEqualTo(6));
 
-    await tester.pump(const Duration(milliseconds: 150));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await pumpRealAsync(
       tester,
-      done: () => find.text('输入标注文字').evaluate().isNotEmpty,
-      maxSteps: 40,
-      settleSteps: 6,
+      done: () => find.byKey(inlineField).evaluate().isEmpty,
+      maxSteps: 30,
     );
-    expect(find.text('输入标注文字'), findsOneWidget);
     expect(copied, isEmpty);
     expect(opened, isEmpty);
-
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
-    await pumpRealAsync(
-      tester,
-      done: () => find.text('输入标注文字').evaluate().isEmpty,
-      maxSteps: 40,
-      settleSteps: 6,
-    );
-    expect(find.text('输入标注文字'), findsNothing);
   });
 
-  testWidgets('文字工具单击后 200ms 内第二次点击取消文字弹框并完成截图', (tester) async {
+  testWidgets('T 工具连续点击两处不同位置：第一处文字确认保留，第二处立即原位打开输入框且不误判双击', (tester) async {
     final opened = <String>[];
     final copied = <Uint8List>[];
+    const inlineField = Key('inline-text-input');
     mockChannels(<MethodCall>[], opened);
     await pumpOverlay(
       tester,
@@ -2507,37 +3273,46 @@ void main() {
     );
     await pumpManualSelection(tester);
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.tap(find.byKey(const Key('tool-text')));
     await tester.pump();
     clickAt(const Offset(360, 420), const Duration(seconds: 22));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('输入标注文字'), findsNothing);
+    expect(find.byKey(inlineField), findsOneWidget);
+    await tester.enterText(find.byKey(inlineField), '第一段');
+    await tester.pump();
 
-    // 第二次松手时间戳距第一次松手为 120ms，落在 200ms 双击窗口内。
-    clickAt(const Offset(360, 420), const Duration(milliseconds: 22120));
+    clickAt(const Offset(430, 470), const Duration(milliseconds: 22090));
     await tester.pump();
     await pumpRealAsync(
       tester,
-      done: overlayResetAfterHide,
-      maxSteps: 120,
-      settleSteps: 8,
+      done: () {
+        final tf = find.byKey(inlineField);
+        if (tf.evaluate().isEmpty) return false;
+        final field = tester.widget<TextField>(tf);
+        return textItemsOf(tester).any((a) => a.text == '第一段') &&
+            field.controller?.text.isEmpty == true;
+      },
+      maxSteps: 40,
+      settleSteps: 4,
     );
-    await tester.pump(const Duration(milliseconds: 500));
-    await pumpRealAsync(tester, maxSteps: 6);
 
-    expect(find.text('输入标注文字'), findsNothing);
-    expect(copied, hasLength(1));
-    expect(opened, isEmpty);
-    expect(overlayResetAfterHide(), isTrue);
-    final entries = await tester.runAsync(
-      () => ScreenshotLibrary(directory.path).entries(),
+    expect(copied, isEmpty, reason: '连续放置文字不得触发完成截图');
+    final topLeft = tester.getTopLeft(
+      find.byKey(const Key('inline-text-container')),
     );
-    expect(entries, hasLength(1));
-    final pins = await tester.runAsync(
-      () => PinStore('${directory.path}/pins').pins(),
+    expect((topLeft.dx - 430).abs(), lessThanOrEqualTo(6));
+    expect((topLeft.dy - 470).abs(), lessThanOrEqualTo(6));
+
+    await tester.enterText(find.byKey(inlineField), '第二段');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await pumpRealAsync(
+      tester,
+      done: () => find.byKey(inlineField).evaluate().isEmpty,
+      maxSteps: 40,
+      settleSteps: 6,
     );
-    expect(pins, isEmpty);
+    expect(textItemsOf(tester).map((a) => a.text).toList(), ['第一段', '第二段']);
   });
 
   testWidgets('窗口模式选中窗口后按 A 拖动保留箭头标注且双击仍抓目标 hwnd 完成', (tester) async {
@@ -3162,5 +3937,1479 @@ void main() {
     expect(second.historyAfterCount, 1, reason: '剪贴板失败不得追加历史');
     expect(second.pinsAfterCount, 0, reason: '剪贴板失败不得落盘钉图');
     expect(opened, isEmpty, reason: '剪贴板失败不得创建钉图窗口');
+  });
+
+  testWidgets('单击已有文字显示选中框且不进入编辑；拖动文字改变位置并合成进 PNG', (tester) async {
+    final opened = <String>[];
+    final copied = <Uint8List>[];
+    const inlineField = Key('inline-text-input');
+    const selectionBorder = Key('text-annotation-selection');
+    mockChannels(<MethodCall>[], opened);
+    await pumpOverlay(
+      tester,
+      screenCaptures: [],
+      copied: copied,
+      onRegionAt: (_) => null,
+      setCaptureExclusion: (hwnd, excluded) => true,
+    );
+    await pumpManualSelection(tester);
+
+    await tester.tap(find.byKey(const Key('tool-text')));
+    await tester.pump();
+    await placeText(
+      tester,
+      at: const Offset(360, 420),
+      ts: const Duration(seconds: 40),
+      content: '移动我',
+    );
+    expect(textItemsOf(tester).single.points.single, const Offset(60, 60));
+    expect(find.byKey(selectionBorder), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('tool-text')));
+    await tester.pump();
+    clickAt(const Offset(520, 510), const Duration(seconds: 43));
+    await tester.pump();
+    expect(find.byKey(selectionBorder), findsNothing);
+
+    clickAt(const Offset(375, 431), const Duration(seconds: 45));
+    await tester.pump();
+    expect(find.byKey(selectionBorder), findsOneWidget);
+    expect(find.byKey(inlineField), findsNothing, reason: '单击已生成文字只选中，不进入编辑');
+    expect(copied, isEmpty);
+
+    dragFromTo(
+      const Offset(375, 431),
+      const Offset(455, 481),
+      const Duration(seconds: 47),
+    );
+    await tester.pump();
+    final movedItem = textItemsOf(tester).single;
+    expect(movedItem.points.single.dx, closeTo(140, 2));
+    expect(movedItem.points.single.dy, closeTo(110, 2));
+    expect(find.byKey(inlineField), findsNothing, reason: '拖动文字不得误触发原位编辑');
+    expect(find.byKey(selectionBorder), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('toolbar-finish')));
+    await pumpRealAsync(
+      tester,
+      done: overlayResetAfterHide,
+      maxSteps: 120,
+      settleSteps: 8,
+    );
+    expect(copied, hasLength(1));
+    final png = img.decodePng(copied.single)!;
+    var oldRed = 0;
+    var newRed = 0;
+    for (var y = 58; y < 92; y++) {
+      for (var x = 58; x < 130; x++) {
+        final p = png.getPixel(x, y);
+        if (p.r > 180 && p.g < 100 && p.b < 100) oldRed++;
+      }
+    }
+    for (var y = 110; y < 148; y++) {
+      for (var x = 140; x < 210; x++) {
+        final p = png.getPixel(x, y);
+        if (p.r > 180 && p.g < 100 && p.b < 100) newRed++;
+      }
+    }
+    expect(oldRed, 0, reason: '旧位置不应残留红色文字像素');
+    expect(newRed, greaterThan(20), reason: '新位置应合成出红色文字像素，newRed=$newRed');
+  });
+
+  testWidgets('双击已有文字进入原位编辑，Enter 确认更新原标注不新增，Esc 取消保留原文', (tester) async {
+    final opened = <String>[];
+    final copied = <Uint8List>[];
+    const inlineField = Key('inline-text-input');
+    mockChannels(<MethodCall>[], opened);
+    await pumpOverlay(
+      tester,
+      screenCaptures: [],
+      copied: copied,
+      onRegionAt: (_) => null,
+    );
+    await pumpManualSelection(tester);
+
+    await tester.tap(find.byKey(const Key('tool-text')));
+    await tester.pump();
+    await placeText(
+      tester,
+      at: const Offset(360, 420),
+      ts: const Duration(seconds: 50),
+      content: '原文',
+    );
+    await tester.tap(find.byKey(const Key('tool-text')));
+    await tester.pump();
+
+    await doubleClickAtWithBaseTime(
+      tester,
+      const Offset(375, 431),
+      const Duration(seconds: 55),
+    );
+    await tester.pump();
+    await pumpRealAsync(
+      tester,
+      done: () =>
+          find.byKey(inlineField).evaluate().isNotEmpty &&
+          tester
+                  .widget<TextField>(find.byKey(inlineField))
+                  .focusNode
+                  ?.hasFocus ==
+              true,
+      maxSteps: 40,
+      settleSteps: 4,
+    );
+    expect(copied, isEmpty, reason: '双击已有文字绝不触发完成截图');
+    expect(
+      tester.widget<TextField>(find.byKey(inlineField)).controller?.text,
+      '原文',
+    );
+    final painter = tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((w) => w.painter)
+        .whereType<OverlayAnnotationPainter>()
+        .single;
+    expect(painter.hiddenIndices, {0});
+
+    await tester.enterText(find.byKey(inlineField), '修改后');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await pumpRealAsync(
+      tester,
+      done: () =>
+          find.byKey(inlineField).evaluate().isEmpty &&
+          textItemsOf(tester).first.text == '修改后',
+      maxSteps: 40,
+      settleSteps: 4,
+    );
+    expect(textItemsOf(tester), hasLength(1));
+    expect(textItemsOf(tester).single.points.single, const Offset(60, 60));
+
+    // 再次双击改成别的再按 Esc：保留已确认的「修改后」。
+    clickAt(const Offset(375, 431), const Duration(seconds: 56));
+    await tester.pump();
+    clickAt(
+      const Offset(375, 431),
+      const Duration(seconds: 56, milliseconds: 120),
+    );
+    await tester.pump();
+    await pumpRealAsync(
+      tester,
+      done: () => find.byKey(inlineField).evaluate().isNotEmpty,
+      maxSteps: 30,
+    );
+    await tester.enterText(find.byKey(inlineField), '不要这段');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await pumpRealAsync(
+      tester,
+      done: () =>
+          find.byKey(inlineField).evaluate().isEmpty &&
+          textItemsOf(tester).isNotEmpty,
+      maxSteps: 40,
+      settleSteps: 4,
+    );
+    expect(textItemsOf(tester), hasLength(1));
+    expect(textItemsOf(tester).single.text, '修改后');
+    expect(find.byKey(const Key('selection-size-badge')), findsOneWidget);
+  });
+
+  testWidgets('选中文字后改颜色、调字号、按 Delete 删除；二次编辑删空确认也移除文字', (tester) async {
+    final opened = <String>[];
+    final copied = <Uint8List>[];
+    const inlineField = Key('inline-text-input');
+    mockChannels(<MethodCall>[], opened);
+    await pumpOverlay(
+      tester,
+      screenCaptures: [],
+      copied: copied,
+      onRegionAt: (_) => null,
+    );
+    await pumpManualSelection(tester);
+
+    await tester.tap(find.byKey(const Key('tool-text')));
+    await tester.pump();
+    await placeText(
+      tester,
+      at: const Offset(360, 420),
+      ts: const Duration(seconds: 60),
+      content: '样式',
+    );
+    expect(textItemsOf(tester).single.color, const Color(0xFFE53935));
+
+    await tester.tap(find.byKey(const Key('toolbar-font-increase')));
+    await tester.pump();
+    expect(effectiveTextFontSize(textItemsOf(tester).single), greaterThan(18));
+
+    final blueDot = find.byWidgetPredicate(
+      (widget) =>
+          widget is Container &&
+          widget.decoration is BoxDecoration &&
+          (widget.decoration as BoxDecoration).color ==
+              const Color(0xFF2B7FFF) &&
+          widget.constraints?.maxWidth == 14,
+    );
+    await tester.tap(blueDot);
+    await tester.pump();
+    expect(textItemsOf(tester).single.color, const Color(0xFF2B7FFF));
+    expect(textItemsOf(tester).single.text, '样式');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pump();
+    expect(textItemsOf(tester), isEmpty);
+    expect(find.byKey(const Key('text-annotation-selection')), findsNothing);
+
+    clickAt(const Offset(370, 430), const Duration(seconds: 65));
+    await tester.pump();
+    await pumpRealAsync(
+      tester,
+      done: () => find.byKey(inlineField).evaluate().isNotEmpty,
+      maxSteps: 30,
+    );
+    await tester.enterText(find.byKey(inlineField), '待删');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await pumpRealAsync(
+      tester,
+      done: () => find.byKey(inlineField).evaluate().isEmpty,
+      maxSteps: 30,
+      settleSteps: 4,
+    );
+    expect(textItemsOf(tester), hasLength(1));
+
+    await doubleClickAtWithBaseTime(
+      tester,
+      const Offset(382, 440),
+      const Duration(seconds: 68),
+    );
+    await tester.pump();
+    await pumpRealAsync(
+      tester,
+      done: () => find.byKey(inlineField).evaluate().isNotEmpty,
+      maxSteps: 30,
+    );
+    await tester.enterText(find.byKey(inlineField), '');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await pumpRealAsync(
+      tester,
+      done: () => find.byKey(inlineField).evaluate().isEmpty,
+      maxSteps: 30,
+      settleSteps: 4,
+    );
+    expect(textItemsOf(tester), isEmpty);
+  });
+
+  testWidgets('Shift+Enter 换行、IME 组合串期间 Enter/Esc 不提交不取消', (tester) async {
+    final opened = <String>[];
+    final copied = <Uint8List>[];
+    const inlineField = Key('inline-text-input');
+    mockChannels(<MethodCall>[], opened);
+    await pumpOverlay(
+      tester,
+      screenCaptures: [],
+      copied: copied,
+      onRegionAt: (_) => null,
+    );
+    await pumpManualSelection(tester);
+
+    await tester.tap(find.byKey(const Key('tool-text')));
+    await tester.pump();
+    clickAt(const Offset(360, 420), const Duration(seconds: 70));
+    await tester.pump();
+    await pumpRealAsync(
+      tester,
+      done: () =>
+          tester
+              .widget<TextField>(find.byKey(inlineField))
+              .focusNode
+              ?.hasFocus ==
+          true,
+      maxSteps: 40,
+    );
+
+    await tester.enterText(find.byKey(inlineField), '第一行');
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(
+      find.byKey(inlineField),
+      findsOneWidget,
+      reason: 'Shift+Enter 只换行不关闭输入框',
+    );
+    expect(
+      tester.widget<TextField>(find.byKey(inlineField)).controller?.text,
+      '第一行\n',
+    );
+
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '第一行\nnihao',
+        selection: TextSelection.collapsed(offset: 9),
+        composing: TextRange(start: 4, end: 9),
+      ),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(
+      find.byKey(inlineField),
+      findsOneWidget,
+      reason: 'IME 组合串期间 Enter/Esc 交还输入法',
+    );
+
+    await tester.enterText(find.byKey(inlineField), '第一行\n你好');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await pumpRealAsync(
+      tester,
+      done: () => find.byKey(inlineField).evaluate().isEmpty,
+      maxSteps: 30,
+    );
+    expect(textItemsOf(tester), isEmpty);
+  });
+
+  testWidgets('内联编辑中直接点击「完成」按钮或按 Ctrl+Enter：先提交文字再抓图且不丢字', (tester) async {
+    final opened = <String>[];
+    final copied = <Uint8List>[];
+    const inlineField = Key('inline-text-input');
+    mockChannels(<MethodCall>[], opened);
+    await pumpOverlay(
+      tester,
+      screenCaptures: [],
+      copied: copied,
+      onRegionAt: (_) => null,
+      setCaptureExclusion: (hwnd, excluded) => true,
+    );
+    await pumpManualSelection(tester);
+
+    await tester.tap(find.byKey(const Key('tool-text')));
+    await tester.pump();
+    clickAt(const Offset(360, 420), const Duration(seconds: 80));
+    await tester.pump();
+    expect(find.byKey(inlineField), findsOneWidget);
+    await tester.enterText(find.byKey(inlineField), '别丢字');
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('toolbar-finish')));
+    await pumpRealAsync(
+      tester,
+      done: overlayResetAfterHide,
+      maxSteps: 120,
+      settleSteps: 8,
+    );
+    expect(copied, hasLength(1), reason: '点完成按钮时内联输入的文字必须随截图一起提交');
+    final png = img.decodePng(copied.single)!;
+    var redPixels = 0;
+    for (var y = 55; y < 105; y++) {
+      for (var x = 56; x < 130; x++) {
+        final p = png.getPixel(x, y);
+        if (p.r > 180 && p.g < 100 && p.b < 100) redPixels++;
+      }
+    }
+    expect(redPixels, greaterThan(20), reason: '完成截图 PNG 中应包含内联输入文字的像素');
+
+    opened.clear();
+    await pumpOverlay(
+      tester,
+      screenCaptures: [],
+      copied: copied,
+      onRegionAt: (_) => null,
+      setCaptureExclusion: (hwnd, excluded) => true,
+    );
+    await pumpManualSelection(tester);
+    await tester.tap(find.byKey(const Key('tool-text')));
+    await tester.pump();
+    clickAt(const Offset(360, 420), const Duration(seconds: 85));
+    await tester.pump();
+    await pumpRealAsync(
+      tester,
+      done: () => find.byKey(inlineField).evaluate().isNotEmpty,
+      maxSteps: 30,
+    );
+    await tester.enterText(find.byKey(inlineField), '钉住');
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await pumpRealAsync(
+      tester,
+      done: overlayResetAfterHide,
+      maxSteps: 120,
+      settleSteps: 8,
+    );
+    expect(opened, contains('pin'), reason: 'Ctrl+Enter 应提交文字并钉图');
+  });
+
+  testWidgets('全屏模式与窗口模式下同样支持原位输入、选中拖动与二次编辑', (tester) async {
+    final opened = <String>[];
+    final copied = <Uint8List>[];
+    const windowBounds = Rect.fromLTRB(200, 150, 700, 520);
+    mockChannels(<MethodCall>[], opened);
+    await pumpOverlay(
+      tester,
+      screenCaptures: [],
+      copied: copied,
+      onRegionAt: (_) => windowBounds,
+      onWindowAt: (_) => const ForeignWindow(
+        hwnd: 991,
+        title: '目标窗口',
+        bounds: windowBounds,
+        processId: 1234,
+      ),
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.pump();
+    await placeText(
+      tester,
+      at: const Offset(420, 300),
+      ts: const Duration(seconds: 90),
+      content: '全屏字',
+    );
+    expect(textItemsOf(tester).single.points.single, const Offset(420, 300));
+    dragFromTo(
+      const Offset(430, 310),
+      const Offset(500, 350),
+      const Duration(seconds: 93),
+    );
+    await tester.pump();
+    expect(textItemsOf(tester).single.points.single.dx, closeTo(490, 2));
+    expect(textItemsOf(tester).single.points.single.dy, closeTo(340, 2));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.pump();
+    clickAt(windowBounds.center, const Duration(seconds: 96));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.pump();
+    await placeText(
+      tester,
+      at: const Offset(250, 200),
+      ts: const Duration(seconds: 99),
+      content: '窗口字',
+    );
+    expect(textItemsOf(tester).single.points.single, const Offset(50, 50));
+    expect(copied, isEmpty);
+  });
+  group('内联与自动识别防回归补强', () {
+    const inlineField = Key('inline-text-input');
+
+    bool dispatchHardwareKey(
+      LogicalKeyboardKey logical,
+      PhysicalKeyboardKey physical, {
+      bool down = true,
+    }) {
+      final KeyEvent event = down
+          ? KeyDownEvent(
+              physicalKey: physical,
+              logicalKey: logical,
+              character: null,
+              timeStamp: Duration.zero,
+            )
+          : KeyUpEvent(
+              physicalKey: physical,
+              logicalKey: logical,
+              timeStamp: Duration.zero,
+            );
+      // 测试需要在零 pump 的同一同步栈内立即判断按键是否被路由消费（验证 pending 窗口期），
+      // 因此直接使用同步入口 keyMessageHandler。
+      // ignore: deprecated_member_use
+      return ServicesBinding.instance.keyEventManager.keyMessageHandler!(
+        // ignore: deprecated_member_use
+        KeyMessage([event], null),
+      );
+    }
+
+    testWidgets('二次编辑中点击工具栏删除按钮：删除正在编辑的那一条且不串索引、不复活、不触发完成', (tester) async {
+      for (final editFirst in [true, false]) {
+        final opened = <String>[];
+        final copied = <Uint8List>[];
+        mockChannels(<MethodCall>[], opened);
+        await pumpOverlay(
+          tester,
+          screenCaptures: [],
+          copied: copied,
+          onRegionAt: (_) => null,
+          // 把完成改绑为 ctrl+d：严格区分「Enter 完成截图」与「Enter 确认文字」，
+          // 删除后再按 Enter 若误完成截图或复活文字都会立刻暴露。
+          overlayKeys: {CaptureAction.copy.wireName: 'ctrl+d'},
+        );
+        await pumpManualSelection(tester);
+
+        await tester.tap(find.byKey(const Key('tool-text')));
+        await tester.pump();
+        await placeText(
+          tester,
+          at: const Offset(360, 420),
+          ts: const Duration(seconds: 30),
+          content: 'AAA',
+        );
+        await placeText(
+          tester,
+          at: const Offset(460, 480),
+          ts: const Duration(seconds: 34),
+          content: 'BBB',
+        );
+        await tester.tap(find.byKey(const Key('tool-text')));
+        await tester.pump();
+        expect(textItemsOf(tester).map((e) => e.text).toList(), ['AAA', 'BBB']);
+
+        final target = editFirst
+            ? const Offset(374, 428)
+            : const Offset(474, 488);
+        await doubleClickAtWithBaseTime(
+          tester,
+          target,
+          const Duration(seconds: 40),
+        );
+        await pumpRealAsync(
+          tester,
+          done: () => find.byKey(inlineField).evaluate().isNotEmpty,
+          maxSteps: 30,
+        );
+        expect(find.byKey(inlineField), findsOneWidget);
+        await tester.enterText(find.byKey(inlineField), 'EDITING');
+        await tester.pump();
+
+        final deleteButton = find.byKey(const Key('toolbar-delete-text'));
+        expect(deleteButton, findsOneWidget);
+        await tester.tap(deleteButton);
+        await pumpRealAsync(
+          tester,
+          done: () => find.byKey(inlineField).evaluate().isEmpty,
+          maxSteps: 30,
+          settleSteps: 3,
+        );
+
+        final remaining = textItemsOf(tester).map((e) => e.text).toList();
+        expect(
+          remaining,
+          editFirst ? ['BBB'] : ['AAA'],
+          reason: 'editFirst=$editFirst 删除目标文字后剩余内容必须精确',
+        );
+        expect(
+          find.byKey(const Key('text-annotation-selection')),
+          findsNothing,
+        );
+        expect(copied, isEmpty);
+
+        // 删除后再按 Enter：完成键已改绑为 Ctrl+D，Enter 若未绑定会走 handled 吞掉，
+        // 绝不能复活被删文字、绝不能完成截图、也不能残留内联焦点把字打进别的输入框。
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await pumpRealAsync(tester, maxSteps: 6);
+        expect(
+          textItemsOf(tester).map((e) => e.text).toList(),
+          editFirst ? ['BBB'] : ['AAA'],
+        );
+        expect(copied, isEmpty);
+        expect(find.byKey(const Key('selection-size-badge')), findsOneWidget);
+        expect(find.byKey(inlineField), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+    });
+
+    testWidgets(
+      '选中文字时若 Delete 已改绑给取消动作：Flutter 与原生 keyDown 两路均执行取消而不删文字留在截图态',
+      (tester) async {
+        Future<void> prepareSelectedText(
+          WidgetTester tester,
+          Duration base,
+        ) async {
+          mockChannels(<MethodCall>[], <String>[]);
+          await pumpOverlay(
+            tester,
+            screenCaptures: [],
+            copied: [],
+            onRegionAt: (_) => null,
+            overlayKeys: {CaptureAction.cancel.wireName: 'delete'},
+          );
+          await pumpManualSelection(tester);
+          await tester.tap(find.byKey(const Key('tool-text')));
+          await tester.pump();
+          await placeText(
+            tester,
+            at: const Offset(360, 420),
+            ts: base,
+            content: '保留我',
+          );
+          await tester.tap(find.byKey(const Key('tool-text')));
+          await tester.pump();
+          clickAt(const Offset(374, 428), base + const Duration(seconds: 3));
+          await pumpRealAsync(
+            tester,
+            done: () => find
+                .byKey(const Key('text-annotation-selection'))
+                .evaluate()
+                .isNotEmpty,
+            maxSteps: 20,
+          );
+          expect(
+            find.byKey(const Key('text-annotation-selection')),
+            findsOneWidget,
+          );
+        }
+
+        // 1) Flutter 路径
+        await prepareSelectedText(tester, const Duration(seconds: 50));
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await pumpRealAsync(tester, done: overlayResetAfterHide, maxSteps: 30);
+        expect(
+          overlayResetAfterHide(),
+          isTrue,
+          reason: 'Flutter Delete 改绑给取消后必须隐藏退出遮罩，而不是仅删除文字留在截图态',
+        );
+
+        // 2) 原生 keyDown 路径
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await prepareSelectedText(tester, const Duration(seconds: 60));
+        final completer = Completer<void>();
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'local_transfer/screenshot_overlay_key',
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('keyDown', <String, Object?>{'key': 'delete'}),
+          ),
+          (_) => completer.complete(),
+        );
+        await completer.future;
+        await pumpRealAsync(tester, done: overlayResetAfterHide, maxSteps: 30);
+        expect(
+          overlayResetAfterHide(),
+          isTrue,
+          reason: '原生 keyDown delete 改绑给取消后同样必须执行取消动作',
+        );
+      },
+    );
+
+    testWidgets('默认未改绑时 Delete 删除选中文字，且不进入原生拦截绑定表', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      final states = <Map<String, Object?>>[];
+      messenger.setMockMethodCallHandler(nativeOverlayKeyChannel, (call) async {
+        if (call.method == 'setOverlayState') {
+          states.add(Map<String, Object?>.from(call.arguments as Map));
+        }
+        return true;
+      });
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        onRegionAt: (_) => null,
+      );
+      await pumpManualSelection(tester);
+      await tester.tap(find.byKey(const Key('tool-text')));
+      await tester.pump();
+      await placeText(
+        tester,
+        at: const Offset(360, 420),
+        ts: const Duration(seconds: 60),
+        content: '默认删',
+      );
+      await tester.tap(find.byKey(const Key('tool-text')));
+      await tester.pump();
+      clickAt(const Offset(374, 428), const Duration(seconds: 63));
+      await pumpRealAsync(
+        tester,
+        done: () => find
+            .byKey(const Key('text-annotation-selection'))
+            .evaluate()
+            .isNotEmpty,
+        maxSteps: 20,
+      );
+      final enabledKeys =
+          states.lastWhere((s) => s['enabled'] == true)['keys'] as List;
+      expect(enabledKeys, isNot(contains('delete')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await pumpRealAsync(tester, maxSteps: 6);
+      expect(textItemsOf(tester), isEmpty);
+    });
+
+    testWidgets('改绑完成键后 T 工具尺寸徽标显示实际绑定标签而非写死 Enter 完成', (tester) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        onRegionAt: (_) => null,
+        overlayKeys: {CaptureAction.copy.wireName: 'ctrl+d'},
+      );
+      await pumpManualSelection(tester);
+      await tester.tap(find.byKey(const Key('tool-text')));
+      await tester.pump();
+      expect(find.textContaining('Ctrl+D 完成'), findsOneWidget);
+      expect(find.textContaining('Enter 完成'), findsNothing);
+    });
+
+    testWidgets('平移选框后清空候选栈，小幅平移几像素再滚轮也不会瞬移回旧候选位置', (tester) async {
+      const buttonRect = Rect.fromLTRB(220, 200, 360, 244);
+      const windowRect = Rect.fromLTRB(100, 100, 900, 700);
+      mockChannels(<MethodCall>[], <String>[]);
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: const Offset(280, 220),
+        onCandidatesAt: (p) async => RegionCandidateSet(
+          rects: const [windowRect, buttonRect],
+          queryPoint: p,
+          windowHwnd: 777,
+          windowBounds: windowRect,
+        ),
+        onRefineCandidates: (p, _) async => RegionCandidateSet(
+          rects: const [windowRect, buttonRect],
+          queryPoint: p,
+          windowHwnd: 777,
+        ),
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('140 × 44').evaluate().isNotEmpty,
+        maxSteps: 30,
+      );
+      clickAt(const Offset(280, 220), const Duration(seconds: 10));
+      await pumpRealAsync(
+        tester,
+        done: () => find.byKey(const Key('tool-arrow')).evaluate().isNotEmpty,
+        maxSteps: 20,
+      );
+      dragFromTo(
+        const Offset(280, 220),
+        const Offset(288, 228),
+        const Duration(seconds: 12),
+      );
+      await pumpRealAsync(tester, maxSteps: 6);
+      expect(find.textContaining('140 × 44'), findsOneWidget);
+      final posBefore = tester.getTopLeft(find.textContaining('140 × 44'));
+      expect(posBefore, isNot(const Offset(226, 206)));
+
+      final scrollPointer = TestPointer(88, PointerDeviceKind.mouse);
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.addPointer(location: const Offset(288, 228)),
+      );
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.scroll(const Offset(0, 120)),
+      );
+      await tester.pump();
+      expect(find.textContaining('800 × 600'), findsNothing);
+      expect(tester.getTopLeft(find.textContaining('140 × 44')), posBefore);
+    });
+
+    testWidgets(
+      '同步 FFI 内联模式：不等 setOverlayState(false) 异步返回即同步聚焦，关闭后零帧恢复快捷键与 Esc',
+      (tester) async {
+        final disableCompleter = Completer<void>();
+        var disableRequested = false;
+        mockChannels(<MethodCall>[], <String>[]);
+        messenger.setMockMethodCallHandler(nativeOverlayKeyChannel, (
+          call,
+        ) async {
+          if (call.method == 'setOverlayState' &&
+              (call.arguments as Map)['enabled'] == false) {
+            disableRequested = true;
+            await disableCompleter.future;
+          }
+          return true;
+        });
+        addTearDown(() {
+          if (!disableCompleter.isCompleted) disableCompleter.complete();
+        });
+
+        final ffiCalls = <bool>[];
+        await pumpOverlay(
+          tester,
+          screenCaptures: [],
+          copied: [],
+          onRegionAt: (_) => null,
+          setInlineTextModeFn: (enabled, rootHwnd) {
+            ffiCalls.add(enabled);
+            return true;
+          },
+        );
+        await pumpManualSelection(tester);
+
+        await tester.tap(find.byKey(const Key('tool-text')));
+        await tester.pump();
+        clickAt(const Offset(360, 420), const Duration(seconds: 70));
+        await tester.pump();
+        await tester.pump();
+
+        expect(ffiCalls, isNotEmpty);
+        expect(ffiCalls.first, isTrue);
+        expect(find.byKey(inlineField), findsOneWidget);
+        expect(disableRequested, isTrue);
+        expect(disableCompleter.isCompleted, isFalse);
+        final field = tester.widget<TextField>(find.byKey(inlineField));
+        expect(
+          field.focusNode?.hasFocus,
+          isTrue,
+          reason: 'FFI 同步直通下聚焦不得等待异步 setOverlayState',
+        );
+        final localRect = tester.getRect(find.byKey(inlineField));
+        expect(localRect.left, closeTo(360 - 4, 6));
+
+        dispatchHardwareKey(LogicalKeyboardKey.keyA, PhysicalKeyboardKey.keyA);
+        dispatchHardwareKey(
+          LogicalKeyboardKey.keyA,
+          PhysicalKeyboardKey.keyA,
+          down: false,
+        );
+        await tester.pump();
+        expect(find.byKey(inlineField), findsOneWidget);
+
+        disableCompleter.complete();
+        await pumpRealAsync(
+          tester,
+          done: () => find.byKey(inlineField).evaluate().isNotEmpty,
+          maxSteps: 5,
+          settleSteps: 1,
+        );
+        await tester.enterText(find.byKey(inlineField), '首字保留');
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        // 只推进真实时钟 150ms，不 pump 新帧：FFI 直通模式的开启与关闭都是同步的。
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 150)),
+        );
+        expect(ffiCalls.last, isFalse);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'capture-overlay-root',
+          reason: '结束内联后焦点必须同步回到根节点而非停留在输入框或外层裸 scope',
+        );
+
+        // 全程零 pump：立即发送硬件 A 键，若 _textInputRoutePending 卡死会返回 false。
+        final handledA = dispatchHardwareKey(
+          LogicalKeyboardKey.keyA,
+          PhysicalKeyboardKey.keyA,
+        );
+        dispatchHardwareKey(
+          LogicalKeyboardKey.keyA,
+          PhysicalKeyboardKey.keyA,
+          down: false,
+        );
+        expect(handledA, isTrue, reason: '关闭内联后零帧立即按 A 必须被根焦点接住');
+        await tester.pump();
+        expect(
+          textItemsOf(tester).single.text,
+          '首字保留',
+          reason: '提交的文字在下一帧渲染时合成进标注层',
+        );
+        expect(
+          tester
+              .widget<MouseRegion>(
+                find.byKey(const Key('selection-cursor-region')),
+              )
+              .cursor,
+          SystemMouseCursors.precise,
+          reason: '按 A 已切到箭头工具，选框光标恢复十字准星',
+        );
+
+        // 切回文字工具 T 并开内联
+        await tester.tap(find.byKey(const Key('tool-text')));
+        await tester.pump();
+        clickAt(const Offset(440, 440), const Duration(seconds: 74));
+        await tester.pump();
+        expect(find.byKey(inlineField), findsOneWidget);
+
+        final handledEsc1 = dispatchHardwareKey(
+          LogicalKeyboardKey.escape,
+          PhysicalKeyboardKey.escape,
+        );
+        dispatchHardwareKey(
+          LogicalKeyboardKey.escape,
+          PhysicalKeyboardKey.escape,
+          down: false,
+        );
+        expect(handledEsc1, isTrue);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'capture-overlay-root',
+          reason: '第一次 Esc 关闭内联后焦点已同步回根节点（无需 pump 帧）',
+        );
+
+        final handledEsc2 = dispatchHardwareKey(
+          LogicalKeyboardKey.escape,
+          PhysicalKeyboardKey.escape,
+        );
+        dispatchHardwareKey(
+          LogicalKeyboardKey.escape,
+          PhysicalKeyboardKey.escape,
+          down: false,
+        );
+        expect(handledEsc2, isTrue);
+        expect(ffiCalls.last, isFalse);
+
+        await pumpRealAsync(tester, done: overlayResetAfterHide, maxSteps: 40);
+        expect(overlayResetAfterHide(), isTrue);
+      },
+    );
+
+    testWidgets(
+      '非 FFI 回退内联 pending 窗口期：改绑 cancel 为 q 时按 q 不误杀整张截图，字面 Esc 仍可退出',
+      (tester) async {
+        final disableCompleter = Completer<void>();
+        var disableRequested = false;
+        mockChannels(<MethodCall>[], <String>[]);
+        messenger.setMockMethodCallHandler(nativeOverlayKeyChannel, (
+          call,
+        ) async {
+          if (call.method == 'setOverlayState' &&
+              (call.arguments as Map)['enabled'] == false) {
+            disableRequested = true;
+            await disableCompleter.future;
+          }
+          return true;
+        });
+        addTearDown(() {
+          if (!disableCompleter.isCompleted) disableCompleter.complete();
+        });
+
+        await pumpOverlay(
+          tester,
+          screenCaptures: [],
+          copied: [],
+          onRegionAt: (_) => null,
+          overlayKeys: {CaptureAction.cancel.wireName: 'q'},
+          // 不注入 setInlineTextModeFn：测试进程无 FFI 导出符号 -> 走回退模式
+        );
+        await pumpManualSelection(tester);
+
+        await tester.tap(find.byKey(const Key('tool-text')));
+        await tester.pump();
+        clickAt(const Offset(360, 420), const Duration(seconds: 80));
+        await tester.pump();
+        await pumpRealAsync(tester, done: () => disableRequested, maxSteps: 20);
+        disableCompleter.complete();
+        await pumpRealAsync(
+          tester,
+          done: () =>
+              tester
+                  .widget<TextField>(find.byKey(inlineField))
+                  .focusNode
+                  ?.hasFocus ==
+              true,
+          maxSteps: 30,
+        );
+
+        // 挂起恢复拦截的 setOverlayState(enabled:true)，并冻结时钟推进防止 400ms 兜底提前触发：
+        // 只通过同步 HardwareKeyboard.handleKeyEvent 在 enableCompleter 完成前发送按键。
+        final enableCompleter = Completer<void>();
+        var enableRequested = false;
+        messenger.setMockMethodCallHandler(nativeOverlayKeyChannel, (
+          call,
+        ) async {
+          if (call.method == 'setOverlayState') {
+            if ((call.arguments as Map)['enabled'] == true) {
+              enableRequested = true;
+              await enableCompleter.future;
+            }
+            return true;
+          }
+          return true;
+        });
+        addTearDown(() {
+          if (!enableCompleter.isCompleted) enableCompleter.complete();
+        });
+
+        await tester.enterText(find.byKey(inlineField), '内容');
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await pumpRealAsync(tester, done: () => enableRequested, maxSteps: 20);
+        expect(find.byKey(inlineField), findsNothing);
+        expect(enableCompleter.isCompleted, isFalse);
+
+        final handledQ = dispatchHardwareKey(
+          LogicalKeyboardKey.keyQ,
+          PhysicalKeyboardKey.keyQ,
+        );
+        dispatchHardwareKey(
+          LogicalKeyboardKey.keyQ,
+          PhysicalKeyboardKey.keyQ,
+          down: false,
+        );
+        expect(handledQ, isFalse, reason: 'pending 窗口期改绑的 q 必须被忽略，不得执行取消截图');
+        await tester.pump();
+        expect(find.byKey(const Key('selection-size-badge')), findsOneWidget);
+        expect(overlayResetAfterHide(), isFalse);
+
+        final handledEsc = dispatchHardwareKey(
+          LogicalKeyboardKey.escape,
+          PhysicalKeyboardKey.escape,
+        );
+        dispatchHardwareKey(
+          LogicalKeyboardKey.escape,
+          PhysicalKeyboardKey.escape,
+          down: false,
+        );
+        expect(handledEsc, isTrue, reason: 'pending 窗口期字面 Esc 必须立即生效');
+        await pumpRealAsync(tester, done: overlayResetAfterHide, maxSteps: 30);
+        expect(overlayResetAfterHide(), isTrue);
+        enableCompleter.complete();
+      },
+    );
+
+    testWidgets('精化结果自动把未锁定选框收敛到精准按钮，已锁定后迟到精化不抢选框但仍可滚轮切层级', (tester) async {
+      const buttonRect = Rect.fromLTRB(220, 200, 360, 244); // 140×44
+      const groupRect = Rect.fromLTRB(200, 180, 420, 300); // 220×120
+      const windowRect = Rect.fromLTRB(100, 100, 900, 700); // 800×600
+      const anchor = Offset(280, 220);
+
+      Future<void> pumpCase(
+        WidgetTester tester, {
+        required bool lockBeforeRefine,
+      }) async {
+        final completer = Completer<RegionCandidateSet>();
+        mockChannels(<MethodCall>[], <String>[]);
+        await pumpOverlay(
+          tester,
+          screenCaptures: [],
+          copied: [],
+          initialCursor: anchor,
+          onCandidatesAt: (p) async => RegionCandidateSet(
+            rects: const [windowRect],
+            queryPoint: p,
+            windowHwnd: 777,
+            windowBounds: windowRect,
+          ),
+          onRefineCandidates: (p, _) => completer.future,
+        );
+        await pumpRealAsync(
+          tester,
+          done: () => find.textContaining('800 × 600').evaluate().isNotEmpty,
+          maxSteps: 40,
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+        await pumpRealAsync(tester, maxSteps: 6);
+
+        if (lockBeforeRefine) {
+          clickAt(anchor, const Duration(seconds: 10));
+          await pumpRealAsync(tester, maxSteps: 6);
+          expect(find.byKey(const Key('tool-arrow')), findsOneWidget);
+        }
+
+        if (!completer.isCompleted) {
+          completer.complete(
+            RegionCandidateSet(
+              rects: const [windowRect, groupRect, buttonRect],
+              queryPoint: anchor,
+              windowHwnd: 777,
+              preferredIndex: 2,
+            ),
+          );
+        }
+        await pumpRealAsync(tester, maxSteps: 10);
+      }
+
+      // 1) 未锁定且未手动切层级：自动收敛到 140×44
+      await pumpCase(tester, lockBeforeRefine: false);
+      expect(find.textContaining('140 × 44'), findsOneWidget);
+      expect(find.textContaining('800 × 600'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      // 2) 精化返回前已锁定 800×600：迟到精化绝不改选框；滚轮可切到新补入的层级
+      await pumpCase(tester, lockBeforeRefine: true);
+      expect(find.textContaining('800 × 600'), findsOneWidget);
+      expect(find.textContaining('140 × 44'), findsNothing);
+
+      final scrollPointer = TestPointer(99, PointerDeviceKind.mouse);
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.addPointer(location: anchor),
+      );
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.scroll(const Offset(0, -120)),
+      );
+      await tester.pump();
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.scroll(const Offset(0, -120)),
+      );
+      await tester.pump();
+      expect(find.textContaining('140 × 44'), findsOneWidget);
+    });
+
+    testWidgets('用户在快路径高亮后立即锁定（精化尚在途），精化返回后锁定选框不动且滚轮层级已就绪', (tester) async {
+      const buttonRect = Rect.fromLTRB(220, 200, 360, 244);
+      const groupRect = Rect.fromLTRB(200, 180, 420, 300);
+      const windowRect = Rect.fromLTRB(100, 100, 900, 700);
+      const anchor = Offset(280, 220);
+
+      final completer = Completer<RegionCandidateSet>();
+      var refineCalls = 0;
+      mockChannels(<MethodCall>[], <String>[]);
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (p) async => RegionCandidateSet(
+          rects: const [windowRect, buttonRect],
+          queryPoint: p,
+          windowHwnd: 777,
+          windowBounds: windowRect,
+        ),
+        onRefineCandidates: (p, _) {
+          refineCalls++;
+          return completer.future;
+        },
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('140 × 44').evaluate().isNotEmpty,
+        maxSteps: 30,
+      );
+      // 在精化返回前立刻锁定按钮
+      clickAt(anchor, const Duration(seconds: 10));
+      await pumpRealAsync(tester, maxSteps: 6);
+      expect(find.byKey(const Key('tool-arrow')), findsOneWidget);
+
+      completer.complete(
+        RegionCandidateSet(
+          rects: const [windowRect, groupRect, buttonRect],
+          queryPoint: anchor,
+          windowHwnd: 777,
+          preferredIndex: 1,
+        ),
+      );
+      await pumpRealAsync(tester, maxSteps: 10);
+      expect(
+        find.textContaining('140 × 44'),
+        findsOneWidget,
+        reason: '锁定选框不能被精化改动',
+      );
+      expect(find.textContaining('滚轮切层级'), findsOneWidget);
+
+      final scrollPointer = TestPointer(102, PointerDeviceKind.mouse);
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.addPointer(location: anchor),
+      );
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.scroll(const Offset(0, 120)),
+      );
+      await tester.pump();
+      expect(find.textContaining('220 × 120'), findsOneWidget);
+      expect(refineCalls, greaterThanOrEqualTo(0));
+    });
+
+    testWidgets('用户滚轮手动切到父层后，迟到精化不抢占手动切过的选框', (tester) async {
+      const buttonRect = Rect.fromLTRB(220, 200, 360, 244);
+      const groupRect = Rect.fromLTRB(200, 180, 420, 300);
+      const windowRect = Rect.fromLTRB(100, 100, 900, 700);
+      const anchor = Offset(280, 220);
+
+      final completer = Completer<RegionCandidateSet>();
+      mockChannels(<MethodCall>[], <String>[]);
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        initialCursor: anchor,
+        onCandidatesAt: (p) async => RegionCandidateSet(
+          rects: const [windowRect, buttonRect],
+          queryPoint: p,
+          windowHwnd: 777,
+          windowBounds: windowRect,
+        ),
+        onRefineCandidates: (p, _) => completer.future,
+      );
+      await pumpRealAsync(
+        tester,
+        done: () => find.textContaining('140 × 44').evaluate().isNotEmpty,
+        maxSteps: 30,
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await pumpRealAsync(tester, maxSteps: 4);
+
+      final scrollPointer = TestPointer(101, PointerDeviceKind.mouse);
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.addPointer(location: anchor),
+      );
+      TestWidgetsFlutterBinding.instance.handlePointerEvent(
+        scrollPointer.scroll(const Offset(0, 120)),
+      );
+      await tester.pump();
+      expect(find.textContaining('800 × 600'), findsOneWidget);
+
+      completer.complete(
+        RegionCandidateSet(
+          rects: const [windowRect, groupRect, buttonRect],
+          queryPoint: anchor,
+          windowHwnd: 777,
+          preferredIndex: 2,
+        ),
+      );
+      await pumpRealAsync(tester, maxSteps: 10);
+      expect(
+        find.textContaining('800 × 600'),
+        findsOneWidget,
+        reason: '用户手动切过的层级不被迟到精化覆盖',
+      );
+      expect(find.textContaining('140 × 44'), findsNothing);
+    });
+  });
+
+  group('内联文字原生 FFI 回退、原生 keyDown 分发与 IMM 组合串保护', () {
+    const inlineField = Key('inline-text-input');
+
+    Future<void> sendNativeKeyDown(WidgetTester tester, String key) async {
+      final completer = Completer<ByteData?>();
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'local_transfer/screenshot_overlay_key',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('keyDown', <String, Object?>{'key': key}),
+        ),
+        completer.complete,
+      );
+      final reply = await completer.future;
+      if (reply != null) {
+        // 解码回包确保原生处理函数已完整执行且无平台异常。
+        StandardMethodCodec().decodeEnvelope(reply);
+      }
+    }
+
+    testWidgets('注入的 setInlineTextModeFn 返回 false（原生拒绝句柄）时回退异步关拦截后再聚焦', (
+      tester,
+    ) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      final overlayStateEnabled = <bool>[];
+      messenger.setMockMethodCallHandler(nativeOverlayKeyChannel, (call) async {
+        if (call.method == 'setOverlayState') {
+          overlayStateEnabled.add((call.arguments as Map)['enabled'] == true);
+        }
+        return true;
+      });
+      final calls = <(bool, int)>[];
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        onRegionAt: (_) => null,
+        setInlineTextModeFn: (enabled, rootHwnd) {
+          calls.add((enabled, rootHwnd));
+          return false;
+        },
+      );
+      await pumpManualSelection(tester);
+
+      await tester.tap(find.byKey(const Key('tool-text')));
+      await tester.pump();
+      clickAt(const Offset(360, 420), const Duration(seconds: 90));
+      await tester.pump();
+      expect(calls, isNotEmpty);
+      expect(calls.first.$1, isTrue, reason: '开启内联时必须先尝试 FFI 同步直通');
+
+      await pumpRealAsync(
+        tester,
+        done: () =>
+            tester
+                .widget<TextField>(find.byKey(inlineField))
+                .focusNode
+                ?.hasFocus ==
+            true,
+        maxSteps: 40,
+      );
+      await tester.enterText(find.byKey(inlineField), '回退可用');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await pumpRealAsync(
+        tester,
+        done: () =>
+            find.byKey(inlineField).evaluate().isEmpty &&
+            textItemsOf(tester).isNotEmpty,
+        maxSteps: 40,
+        settleSteps: 4,
+      );
+      expect(textItemsOf(tester).single.text, '回退可用');
+      expect(overlayResetAfterHide(), isFalse, reason: '确认文字不得退出截图遮罩');
+      final firstDisable = overlayStateEnabled.indexOf(false);
+      final firstEnableAfterDisable = firstDisable >= 0
+          ? overlayStateEnabled.indexOf(true, firstDisable + 1)
+          : -1;
+      expect(
+        firstDisable,
+        greaterThanOrEqualTo(0),
+        reason: '非 FFI 回退聚焦前须先异步关闭原生拦截',
+      );
+      expect(
+        firstEnableAfterDisable,
+        greaterThan(firstDisable),
+        reason: '非 FFI 回退退出内联后必须等 setOverlayState(enabled:true) 恢复原生拦截',
+      );
+    });
+
+    testWidgets('原生 keyDown 在内联态分发 shift+enter 换行、enter 提交文字且不退出遮罩', (
+      tester,
+    ) async {
+      mockChannels(<MethodCall>[], <String>[]);
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        onRegionAt: (_) => null,
+        setInlineTextModeFn: (enabled, rootHwnd) => true,
+      );
+      await pumpManualSelection(tester);
+
+      await tester.tap(find.byKey(const Key('tool-text')));
+      await tester.pump();
+      clickAt(const Offset(360, 420), const Duration(seconds: 95));
+      await tester.pump();
+      expect(find.byKey(inlineField), findsOneWidget);
+      await tester.enterText(find.byKey(inlineField), '第一行');
+      await tester.pump();
+
+      await sendNativeKeyDown(tester, 'shift+enter');
+      await tester.pump();
+      expect(
+        find.byKey(inlineField),
+        findsOneWidget,
+        reason: '原生 shift+enter 只换行不关闭输入框',
+      );
+      expect(
+        tester.widget<TextField>(find.byKey(inlineField)).controller?.text,
+        '第一行\n',
+      );
+
+      await tester.enterText(find.byKey(inlineField), '第一行\n第二行');
+      await tester.pump();
+      await sendNativeKeyDown(tester, 'enter');
+      await pumpRealAsync(
+        tester,
+        done: () => find.byKey(inlineField).evaluate().isEmpty,
+        maxSteps: 30,
+        settleSteps: 3,
+      );
+      expect(textItemsOf(tester), hasLength(1));
+      expect(textItemsOf(tester).single.text, '第一行\n第二行');
+      expect(
+        overlayResetAfterHide(),
+        isFalse,
+        reason: '原生 enter 只确认本条文字，绝不触发完成截图或关闭遮罩',
+      );
+    });
+
+    testWidgets('原生 keyDown ctrl+enter（含 ctrl+shift+enter）提交内联文字并立即钉图', (
+      tester,
+    ) async {
+      final opened = <String>[];
+      mockChannels(<MethodCall>[], opened);
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        onRegionAt: (_) => null,
+        setCaptureExclusion: (hwnd, excluded) => true,
+        setInlineTextModeFn: (enabled, rootHwnd) => true,
+      );
+      await pumpManualSelection(tester);
+
+      await tester.tap(find.byKey(const Key('tool-text')));
+      await tester.pump();
+      clickAt(const Offset(360, 420), const Duration(seconds: 100));
+      await tester.pump();
+      expect(find.byKey(inlineField), findsOneWidget);
+      await tester.enterText(find.byKey(inlineField), '原生钉图');
+      await tester.pump();
+
+      await sendNativeKeyDown(tester, 'ctrl+enter');
+      await pumpRealAsync(
+        tester,
+        done: () => overlayResetAfterHide() && opened.contains('pin'),
+        maxSteps: 120,
+        settleSteps: 6,
+      );
+      expect(opened, contains('pin'), reason: '原生 ctrl+enter 提交文字并打开钉图窗口');
+
+      // 第二轮验证 ctrl+shift+enter 不被吞成无动作。
+      await pumpOverlay(
+        tester,
+        screenCaptures: [],
+        copied: [],
+        onRegionAt: (_) => null,
+        setCaptureExclusion: (hwnd, excluded) => true,
+        setInlineTextModeFn: (enabled, rootHwnd) => true,
+      );
+      await pumpManualSelection(tester);
+      await tester.tap(find.byKey(const Key('tool-text')));
+      await tester.pump();
+      clickAt(const Offset(360, 420), const Duration(seconds: 120));
+      await tester.pump();
+      await tester.enterText(find.byKey(inlineField), '组合钉图');
+      await tester.pump();
+      opened.clear();
+
+      await sendNativeKeyDown(tester, 'ctrl+shift+enter');
+      await pumpRealAsync(
+        tester,
+        done: () => overlayResetAfterHide() && opened.contains('pin'),
+        maxSteps: 120,
+        settleSteps: 6,
+      );
+      expect(opened, contains('pin'), reason: 'ctrl+shift+enter 也不得吞键无动作');
+    });
+
+    testWidgets(
+      '原生 IMM 组合串非空（Flutter composing 尚未同步）时硬件 Enter/Esc 与原生 keyDown 均不误触',
+      (tester) async {
+        mockChannels(<MethodCall>[], <String>[]);
+        var nativeComposing = false;
+        await pumpOverlay(
+          tester,
+          screenCaptures: [],
+          copied: [],
+          onRegionAt: (_) => null,
+          setInlineTextModeFn: (enabled, rootHwnd) => true,
+          isNativeImeComposingFn: () => nativeComposing,
+        );
+        await pumpManualSelection(tester);
+
+        await tester.tap(find.byKey(const Key('tool-text')));
+        await tester.pump();
+        clickAt(const Offset(360, 420), const Duration(seconds: 130));
+        await tester.pump();
+        expect(find.byKey(inlineField), findsOneWidget);
+        await tester.enterText(find.byKey(inlineField), '拼音中');
+        await tester.pump();
+
+        nativeComposing = true;
+        // Flutter composing 为空，但原生 IMM 报告组合串非空。
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await sendNativeKeyDown(tester, 'enter');
+        await tester.pump();
+        await sendNativeKeyDown(tester, 'ctrl+enter');
+        await pumpRealAsync(tester, maxSteps: 10);
+        expect(
+          find.byKey(inlineField),
+          findsOneWidget,
+          reason: 'IMM 组合串期间 Enter/Esc/Ctrl+Enter 必须交还输入法，不得提交或退出',
+        );
+        expect(textItemsOf(tester), isEmpty);
+        expect(overlayResetAfterHide(), isFalse);
+
+        nativeComposing = false;
+        await sendNativeKeyDown(tester, 'enter');
+        await pumpRealAsync(
+          tester,
+          done: () => find.byKey(inlineField).evaluate().isEmpty,
+          maxSteps: 30,
+          settleSteps: 3,
+        );
+        expect(textItemsOf(tester), hasLength(1));
+        expect(textItemsOf(tester).single.text, '拼音中');
+        expect(overlayResetAfterHide(), isFalse);
+      },
+    );
   });
 }

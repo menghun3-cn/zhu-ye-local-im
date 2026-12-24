@@ -168,8 +168,26 @@ public static class ScreenshotDesktop {
         Thread.Sleep(100);
     }
 
+    // 用 KEYEVENTF_UNICODE 逐 UTF-16 码元注入字符，直接产生 WM_CHAR，绕过中文输入法拼音候选拦截。
+    public static void SendUnicodeText(IntPtr expected, string text) {
+        if (!ForceFocus(expected)) throw new Exception("Target window failed to take foreground focus");
+        Thread.Sleep(80);
+        for (int i = 0; i < text.Length; i++) {
+            char ch = text[i];
+            var batch = new INPUT[2];
+            batch[0].type = 1;
+            batch[0].union.ki = new KEYBDINPUT { wVk = 0, wScan = (ushort)ch, dwFlags = 4 };
+            batch[1].type = 1;
+            batch[1].union.ki = new KEYBDINPUT { wVk = 0, wScan = (ushort)ch, dwFlags = 4 | 2 };
+            if (SendInput(2, batch, Marshal.SizeOf(typeof(INPUT))) != 2u)
+                throw new Exception("SendInput unicode injection failed");
+            Thread.Sleep(18);
+        }
+        Thread.Sleep(80);
+    }
+
     const uint MOUSE_MOVE = 0x0001, MOUSE_ABSOLUTE = 0x8000, MOUSE_VIRTUALDESK = 0x4000;
-    const uint MOUSE_LEFTDOWN = 0x0002, MOUSE_LEFTUP = 0x0004;
+    const uint MOUSE_LEFTDOWN = 0x0002, MOUSE_LEFTUP = 0x0004, MOUSE_WHEEL = 0x0800;
 
     static INPUT MouseInput(int x, int y, uint flags) {
         int vx = GetSystemMetrics(76);
@@ -179,10 +197,9 @@ public static class ScreenshotDesktop {
         int nx = (int)Math.Round((x - vx) * 65535.0 / Math.Max(1, vw - 1));
         int ny = (int)Math.Round((y - vy) * 65535.0 / Math.Max(1, vh - 1));
         var input = new INPUT { type = 0 };
-        bool isMoveOnly = (flags & (MOUSE_LEFTDOWN | MOUSE_LEFTUP)) == 0;
         input.union.mi = new MOUSEINPUT {
             dx = nx, dy = ny,
-            dwFlags = isMoveOnly ? (flags | MOUSE_ABSOLUTE | MOUSE_VIRTUALDESK) : flags
+            dwFlags = flags | MOUSE_ABSOLUTE | MOUSE_VIRTUALDESK
         };
         return input;
     }
@@ -197,6 +214,26 @@ public static class ScreenshotDesktop {
         Thread.Sleep(40);
     }
 
+    // 光标已在目标点附近时不重复发送 MOUSE_MOVE：避免手动切层级后触发
+    // 悬停查询把刚切到的父层重置回最小子组件。点击/按下本身带绝对坐标。
+    public static void EnsureCursorAt(int x, int y) {
+        var info = new CURSORINFO();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(CURSORINFO));
+        if (!GetCursorInfo(ref info) || Math.Abs(info.x - x) > 1 || Math.Abs(info.y - y) > 1) {
+            MoveTo(x, y);
+        }
+    }
+
+    public static void WheelAt(IntPtr expected, int x, int y, int delta) {
+        if (!ForceFocus(expected)) throw new Exception("Target window failed to take foreground focus");
+        EnsureCursorAt(x, y);
+        Thread.Sleep(40);
+        var input = new INPUT { type = 0 };
+        input.union.mi = new MOUSEINPUT { dwFlags = MOUSE_WHEEL, mouseData = unchecked((uint)delta) };
+        SendMouse(new INPUT[] { input });
+        Thread.Sleep(120);
+    }
+
     public static long CursorHandle() {
         var info = new CURSORINFO();
         info.cbSize = (uint)Marshal.SizeOf(typeof(CURSORINFO));
@@ -206,7 +243,7 @@ public static class ScreenshotDesktop {
 
     public static void ClickAt(IntPtr expected, int x, int y) {
         if (!ForceFocus(expected)) throw new Exception("Target window failed to take foreground focus");
-        MoveTo(x, y);
+        EnsureCursorAt(x, y);
         Thread.Sleep(80);
         SendMouse(new INPUT[] { MouseInput(x, y, MOUSE_LEFTDOWN), MouseInput(x, y, MOUSE_LEFTUP) });
         Thread.Sleep(60);
@@ -214,7 +251,7 @@ public static class ScreenshotDesktop {
 
     public static void DoubleClick(IntPtr expected, int x, int y) {
         if (!ForceFocus(expected)) throw new Exception("Target window failed to take foreground focus");
-        MoveTo(x, y);
+        EnsureCursorAt(x, y);
         Thread.Sleep(100);
         if (GetForegroundWindow() != expected) throw new Exception("Target lost focus before double click");
         SendMouse(new INPUT[] {
@@ -308,6 +345,29 @@ function Check-TargetPixels($image, $width, $height, $label, [bool]$allowRed = $
     } finally { $image.Dispose() }
 }
 
+function Count-RedPixelsInBox($image, $x0, $y0, $x1, $y1) {
+    $count = 0
+    for ($x = [Math]::Max(0, $x0); $x -lt [Math]::Min($image.Width, $x1); $x += 1) {
+        for ($y = [Math]::Max(0, $y0); $y -lt [Math]::Min($image.Height, $y1); $y += 1) {
+            $c = $image.GetPixel($x, $y)
+            if ($c.R -gt 200 -and $c.G -lt 110 -and $c.B -lt 110) { $count++ }
+        }
+    }
+    return $count
+}
+
+function Assert-TextPixelPlacement($image, $width, $height, $oldBox, $newBox, $label) {
+    try {
+        if ($image.Width -ne $width -or $image.Height -ne $height) {
+            throw "$label 尺寸错误：期望 $width×$height，实际 $($image.Width)×$($image.Height)"
+        }
+        $newRed = Count-RedPixelsInBox $image $newBox[0] $newBox[1] $newBox[2] $newBox[3]
+        $oldRed = Count-RedPixelsInBox $image $oldBox[0] $oldBox[1] $oldBox[2] $oldBox[3]
+        if ($newRed -lt 15) { throw "$label 新位置未发现足够的红色文字像素（仅 $newRed 个），文字可能未随拖动位移或未提交" }
+        if ($oldRed -gt 2) { throw "$label 旧位置仍残留 $oldRed 个红色文字像素，文字拖动未移动原标注" }
+    } finally { $image.Dispose() }
+}
+
 function Assert-NoRedAnnotation($image, $width, $height, $label) {
     try {
         if ($image.Width -ne $width -or $image.Height -ne $height) {
@@ -344,8 +404,7 @@ function Get-HistoryTopId {
 # 完成截图后只写剪贴板与历史，不弹截图历史窗也不创建钉图；轮询至历史落盘、遮罩隐藏且无多余窗口收敛。
 function Assert-CompletedWithoutPopup([string]$label) {
     # 用 Wait-For（超时约 2 秒）轮询收敛条件，消除固定 Start-Sleep 后一次性断言的时序竞态。
-    # 文字标注输入框是遮罩 HWND 内 showDialog 弹出的 Flutter 路由而非独立 Win32 窗口，
-    # 遮罩隐藏（完成）时该内嵌文字框随遮罩一并关闭，因此无需按窗口标题查找它。
+    # 文字标注输入框是遮罩 HWND 内非模态内联 Flutter widget，随遮罩隐藏一并撤下，无需按窗口标题查找。
     Wait-For "$label 完成落盘并隐藏遮罩" -TimeoutSeconds 2 -ready {
         $topId = Get-HistoryTopId
         $historyHwnd = [ScreenshotDesktop]::FindTitledWindow($app.Id, '截图历史')
@@ -413,6 +472,18 @@ Add-Type -AssemblyName System.Drawing
 `$button.Bounds = [Drawing.Rectangle]::new(60, 60, 220, 80)
 `$button.Text = 'AutoRegionTarget'
 `$form.Controls.Add(`$button)
+`$panel = [Windows.Forms.Panel]::new()
+`$panel.Bounds = [Drawing.Rectangle]::new(690, 40, 370, 200)
+`$panel.BackColor = [Drawing.Color]::FromArgb(52, 149, 112)
+`$form.Controls.Add(`$panel)
+`$group = [Windows.Forms.GroupBox]::new()
+`$group.Bounds = [Drawing.Rectangle]::new(20, 20, 300, 155)
+`$group.Text = 'NestedGroup'
+`$panel.Controls.Add(`$group)
+`$inner = [Windows.Forms.Button]::new()
+`$inner.Bounds = [Drawing.Rectangle]::new(24, 38, 112, 44)
+`$inner.Text = 'NestedInner'
+`$group.Controls.Add(`$inner)
 `$form.Add_Shown({ `$form.Activate() })
 [Windows.Forms.Application]::Run(`$form)
 "@
@@ -441,6 +512,23 @@ try {
     $buttonWidth = $buttonRect.right - $buttonRect.left
     $buttonHeight = $buttonRect.bottom - $buttonRect.top
     Write-Host "测试窗口 ($($formRect.left),$($formRect.top)) $($formRect.right - $formRect.left)×$($formRect.bottom - $formRect.top)，按钮 ($childLeft,$childTop) ${buttonWidth}×${buttonHeight}"
+
+    $innerButtonHwnd = [ScreenshotDesktop]::FindChildByText($script:targetHwnd, 'NestedInner')
+    $groupHwnd = [ScreenshotDesktop]::FindChildByText($script:targetHwnd, 'NestedGroup')
+    if ($innerButtonHwnd -eq [IntPtr]::Zero -or $groupHwnd -eq [IntPtr]::Zero) { throw '嵌套测试控件未找到' }
+    $innerRect = [ScreenshotDesktop+Rect]::new()
+    $groupRect = [ScreenshotDesktop+Rect]::new()
+    [void][ScreenshotDesktop]::GetWindowRect($innerButtonHwnd, [ref]$innerRect)
+    [void][ScreenshotDesktop]::GetWindowRect($groupHwnd, [ref]$groupRect)
+    $innerW = $innerRect.right - $innerRect.left
+    $innerH = $innerRect.bottom - $innerRect.top
+    $groupW = $groupRect.right - $groupRect.left
+    $groupH = $groupRect.bottom - $groupRect.top
+    $innerCx = $innerRect.left + [int]($innerW / 2)
+    $innerCy = $innerRect.top + [int]($innerH / 2)
+    # 面板外框在屏幕上的矩形（由 Form 外框 + 面板相对偏移精确求得，避开 UIA GroupBox 文本头内缩差异）。
+    $panelLeft = $formRect.left + 690
+    $panelTop = $formRect.top + 40
 
     $app = [Diagnostics.Process]::Start($start)
     $script:app = $app
@@ -618,36 +706,42 @@ try {
     Assert-NoRedAnnotation ([Windows.Forms.Clipboard]::GetImage()) $uw $uh '场景6-剪贴板'
     Write-Host 'PASS 场景6 锁定选框后 Ctrl+Z 原生撤销箭头标注并正常完成'
 
-    # 场景 7：文字标注对话框输入 q 再按 Enter，验证：
-    # 1) 原生拦截在对话框弹出前已关闭，Enter 不会被原生吞掉导致文本框无法提交；
-    # 2) q 不会触发遮罩「区域模式」快捷键清掉状态，Enter 提交文本而非完成截图。
-    # 验证方法：输入 q + Enter 后遮罩应仍保持可见且无历史窗/剪贴板变化；
-    # 随后按一次 Esc：若对话框未关闭则这次 Esc 只会关对话框（遮罩仍可见），
-    # 只有对话框已正常提交关闭时，一次 Esc 才能直接关闭遮罩。
+    # 场景 7：文字工具内联原位输入（无弹框）：
+    # 1) 文字工具 T 下单击（双击的第一击）即在空白处原位打开内联输入框，T 下双击空白不会完成截图；未提交时按一次 Esc 只退出内联输入，遮罩仍可见；
+    # 2) 按 Esc 退出内联后再次单击选框空白原位打开内联输入框，用 KEYEVENTF_UNICODE 输入 Unicode 文本 "qabt"（绕过中文输入法拼音拦截；双击已有文字才是原位二次编辑），
+    #    Enter 提交后内联框关闭、遮罩仍可见、不写剪贴板、不弹历史窗；
+    # 3) 焦点归还根节点后，再按一次 Esc 立即关闭遮罩（证明内联已提交退出，且连续 Esc 不被窗口期吞掉）。
     $overlay = Open-Overlay
     $tx = 420; $ty = 380; $tw = 320; $th = 210
     [ScreenshotDesktop]::Drag($overlay, $tx, $ty, $tw, $th)
     [ScreenshotDesktop]::Keys($overlay, 0x54)
     Start-Sleep -Milliseconds 150
+    Assert-CursorAt ($tx + 120) ($ty + 90) $script:cursorCross '场景7 文字工具十字光标'
+    [ScreenshotDesktop]::DoubleClick($overlay, $tx + 200, $ty + 150)
+    Start-Sleep -Milliseconds 250
+    if (![ScreenshotDesktop]::IsWindowVisible($overlay)) { throw '场景7 T 工具下双击空白不应关闭遮罩' }
+    [ScreenshotDesktop]::Keys($overlay, 0x1B)
+    Start-Sleep -Milliseconds 250
+    if (![ScreenshotDesktop]::IsWindowVisible($overlay)) { throw '场景7 输入中第一次 Esc 只应退出内联输入而不关闭遮罩' }
+
     [ScreenshotDesktop]::ClickAt($overlay, $tx + 120, $ty + 90)
-    Start-Sleep -Milliseconds 600
+    Start-Sleep -Milliseconds 220
     $seqBeforeText = [ScreenshotDesktop]::GetClipboardSequenceNumber()
-    [ScreenshotDesktop]::Keys($overlay, 0x51)
-    Start-Sleep -Milliseconds 120
+    [ScreenshotDesktop]::SendUnicodeText($overlay, 'qabt')
     [ScreenshotDesktop]::Keys($overlay, 0x0D)
-    Start-Sleep -Milliseconds 900
+    Start-Sleep -Milliseconds 500
     if ([ScreenshotDesktop]::FindTitledWindow($app.Id, '截图历史') -ne [IntPtr]::Zero) {
-        throw '场景7 文字框 Enter 被遮罩误当作完成截图，弹出了历史窗口'
+        throw '场景7 内联文字 Enter 被遮罩误当作完成截图，弹出了历史窗口'
     }
     if ([ScreenshotDesktop]::GetClipboardSequenceNumber() -ne $seqBeforeText) {
-        throw '场景7 文字框输入触发了截图写剪贴板'
+        throw '场景7 内联文字输入触发了截图写剪贴板'
     }
     if (![ScreenshotDesktop]::IsWindowVisible($overlay)) {
-        throw '场景7 文字框输入期间遮罩提前隐藏'
+        throw '场景7 内联文字输入期间遮罩提前隐藏'
     }
     [ScreenshotDesktop]::Keys($overlay, 0x1B)
-    Wait-For '场景7 对话框提交后一次 Esc 关闭遮罩' { -not [ScreenshotDesktop]::IsWindowVisible($overlay) }
-    Write-Host 'PASS 场景7 文字标注输入 q + Enter 正常提交且不触发截图快捷键'
+    Wait-For '场景7 内联文字提交后一次 Esc 直接关闭遮罩' { -not [ScreenshotDesktop]::IsWindowVisible($overlay) }
+    Write-Host 'PASS 场景7 内联原位文字输入：T 下单击（双击第一击）打开内联输入框且双击空白不完成截图、输入中首次 Esc 仅退出输入、输入 Unicode 文本 qabt 按 Enter 提交后一次 Esc 关闭遮罩'
 
     # 场景 8：光标悬浮层不能挡住拖拽平移；平移后选框宽高不变、正常完成。
     $overlay = Open-Overlay
@@ -686,27 +780,142 @@ try {
     Wait-For '场景9 Esc 取消遮罩' { -not [ScreenshotDesktop]::IsWindowVisible($overlay) }
     Write-Host 'PASS 场景9 投递 VK_PROCESSKEY(229) 经原生消息循环与组合串检查还原扫描码并切换标注'
 
-    # 场景 10：手动框选 300×200 → 按 T 激活文字工具 → 双击选框内部优先完成截图。
-    # 文字工具下单击会延迟到系统双击间隔后才弹出内嵌「输入标注文字」对话框（showDialog 路由，
-    # 不是独立 Win32 窗口）；双击必须取消该延迟弹框并直接完成：遮罩隐藏、不弹截图历史窗、
-    # 不创建钉图窗口（内嵌文字框随遮罩完成隐藏一并关闭），PNG 与剪贴板尺寸均为 300×200。
+    # 场景 10：内联文字二次编辑与拖动合成 + 非文字工具双击完成不弹历史窗：
+    # 1) 框选 300×200 → 按 T 原位输入 'Pin' 并 Enter 确认；
+    # 2) 按住文字中心拖动 (110, 60) → 双击拖动后的文字进入原位编辑（绝不触发完成）→
+    #    按 Right 取消全选到末尾 → 追加 '2' → Enter 确认修改；
+    # 3) 连按两次 A：第一次从文字工具 T 切到箭头工具 A，第二次退出箭头工具回到默认非文字工具态（光标恢复四向十字箭头），随后双击选框内部完成：不弹历史窗、不建钉图；
+    # 4) 校验 PNG 与剪贴板尺寸 300×200、新文字位置有红色像素且旧落点无残留（证明拖动后的文字被真实合成）。
     $overlay = Open-Overlay
     $seq10 = [ScreenshotDesktop]::GetClipboardSequenceNumber()
     $qx = 400; $qy = 340; $qw = 300; $qh = 200
     [ScreenshotDesktop]::Drag($overlay, $qx, $qy, $qw, $qh)
     [ScreenshotDesktop]::Keys($overlay, 0x54)
     Assert-CursorAt ($qx + 150) ($qy + 100) $script:cursorCross '场景10 文字工具激活'
-    [ScreenshotDesktop]::DoubleClick($overlay, $qx + 150, $qy + 100)
-    Assert-CompletedWithoutPopup '场景10 文字工具下双击完成'
+    [ScreenshotDesktop]::ClickAt($overlay, $qx + 60, $qy + 60)
+    Start-Sleep -Milliseconds 220
+    [ScreenshotDesktop]::SendUnicodeText($overlay, 'Pin')
+    [ScreenshotDesktop]::Keys($overlay, 0x0D)
+    Start-Sleep -Milliseconds 350
+    if (![ScreenshotDesktop]::IsWindowVisible($overlay)) { throw '场景10 确认首段文字后遮罩不应隐藏' }
+
+    [ScreenshotDesktop]::Drag($overlay, $qx + 74, $qy + 72, 110, 60)
+    Start-Sleep -Milliseconds 200
+    if (![ScreenshotDesktop]::IsWindowVisible($overlay)) { throw '场景10 拖动文字后遮罩不应隐藏' }
+
+    [ScreenshotDesktop]::DoubleClick($overlay, $qx + 184, $qy + 132)
+    Start-Sleep -Milliseconds 300
+    if (![ScreenshotDesktop]::IsWindowVisible($overlay)) { throw '场景10 双击已有文字进入了完成而非原位二次编辑' }
+    if ([ScreenshotDesktop]::GetClipboardSequenceNumber() -ne $seq10) { throw '场景10 双击已有文字触发了写剪贴板' }
+    [ScreenshotDesktop]::Keys($overlay, 0x27)
+    [ScreenshotDesktop]::SendUnicodeText($overlay, '2')
+    [ScreenshotDesktop]::Keys($overlay, 0x0D)
+    Start-Sleep -Milliseconds 400
+    if (![ScreenshotDesktop]::IsWindowVisible($overlay)) { throw '场景10 二次编辑确认后遮罩不应隐藏' }
+
+    [ScreenshotDesktop]::Keys($overlay, 0x41)
+    [ScreenshotDesktop]::Keys($overlay, 0x41)
+    Assert-CursorAt ($qx + 250) ($qy + 175) $script:cursorSizeAll '场景10 退出标注恢复十字箭头'
+    [ScreenshotDesktop]::DoubleClick($overlay, $qx + 250, $qy + 175)
+    Assert-CompletedWithoutPopup '场景10 双击完成'
     Start-Sleep -Milliseconds 300
     $entry10 = Get-LatestEntry
-    Check-TargetPixels ([Drawing.Image]::FromFile("$data/screenshots/$($entry10.file)")) $qw $qh '场景10-PNG'
     Check-TargetPixels ([Windows.Forms.Clipboard]::GetImage()) $qw $qh '场景10-剪贴板'
+    Assert-TextPixelPlacement `
+        ([Drawing.Image]::FromFile("$data/screenshots/$($entry10.file)")) $qw $qh `
+        @(56, 56, 102, 90) @(162, 112, 236, 156) '场景10-PNG'
     if ($entry10.w -ne $qw -or $entry10.h -ne $qh) {
         throw "场景10 历史索引尺寸错误：期望 ${qw}×${qh}，实际 $($entry10.w)×$($entry10.h)"
     }
     if ($seq10 -eq [ScreenshotDesktop]::GetClipboardSequenceNumber()) { throw '场景10剪贴板未更新' }
-    Write-Host "PASS 场景10 文字工具激活时双击选框优先完成（${qw}×${qh} 写入 PNG 与剪贴板，不弹历史窗、不建钉图）"
+    Write-Host "PASS 场景10 原位输入文字→选中拖动→双击已有文字二次编辑追加字符→按两次 A 切到非文字工具后双击完成（新位置红像素合成、旧位置无残留、不弹历史窗）"
+
+    # 场景 11：自动识别首响应低延迟——移动到嵌套内层按钮后不做 450ms 长等待（仅 30ms），
+    # 立即单击锁定并按 Enter 完成，验证毫秒级 Win32 快路径即可识别出按钮尺寸（112×44）。
+    $latencies = @()
+    $matched11 = $false
+    for ($attempt = 1; $attempt -le 3 -and !$matched11; $attempt++) {
+        $overlay = Open-Overlay
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        [ScreenshotDesktop]::MoveTo($innerCx, $innerCy)
+        Start-Sleep -Milliseconds 30
+        [ScreenshotDesktop]::ClickAt($overlay, $innerCx, $innerCy)
+        Start-Sleep -Milliseconds 100
+        [ScreenshotDesktop]::Keys($overlay, 0x0D)
+        Assert-CompletedWithoutPopup "场景11 第$attempt次完成"
+        $sw.Stop()
+        $latencies += [int]$sw.ElapsedMilliseconds
+        Start-Sleep -Milliseconds 250
+        $entry11 = Get-LatestEntry
+        if ($entry11.w -eq $innerW -and $entry11.h -eq $innerH) { $matched11 = $true }
+    }
+    if (!$matched11) {
+        $last11 = Get-LatestEntry
+        throw "场景11 快速悬停（30ms）后单击锁定未能识别内层按钮：期望 ${innerW}×${innerH}，实际 $($last11.w)×$($last11.h)，耗时 $($latencies -join ',') ms"
+    }
+    if ($latencies[0] -gt 1500) { throw "场景11 首次识别耗时过长：$($latencies[0]) ms" }
+    Write-Host "PASS 场景11 快路径低延迟识别内层按钮 ${innerW}×${innerH}（无 450ms 盲等，端到端耗时 $($latencies -join ',') ms）"
+
+    # 场景 12：父子层级切换——与候选链中间层数完全解耦的三段确定性验证。
+    # 悬停 NestedInner 按钮（112×44），先等 600ms 让 Win32 候选链与 UIA 精化层级全部稳定。
+    # 12a：发送 ↓（VK_DOWN 0x28，索引 +1 往父层切一层）再发送 ↑（VK_UP 0x26，索引 -1 往子层切回一层），
+    #      单击锁定 + Enter，断言精确回到内层按钮 ${innerW}×${innerH}（验证方向键双向往返与原生转发不双跳）。
+    # 12b：滚轮 mouseData=120（Flutter scrollDelta.dy<0，索引 -1，从按钮循环到候选链末端即顶层窗口），
+    #      单击锁定 + Enter，断言截图尺寸为顶层窗口外框 ${formW}×${formH}（1100×800，无边框窗口可视外框一致）。
+    # 12c：重新悬停按钮，滚轮 mouseData=-120（索引 +1 往父层切一层）再滚轮 mouseData=120（索引 -1 往子层切回一层），
+    #      单击锁定 + Enter，断言精确回到内层按钮 ${innerW}×${innerH}（验证滚轮双向单步往返不漂移）。
+    $formW = $formRect.right - $formRect.left
+    $formH = $formRect.bottom - $formRect.top
+
+    $overlay = Open-Overlay
+    [ScreenshotDesktop]::MoveTo($innerCx, $innerCy)
+    Start-Sleep -Milliseconds 600
+    [ScreenshotDesktop]::Keys($overlay, 0x28)
+    Start-Sleep -Milliseconds 80
+    [ScreenshotDesktop]::Keys($overlay, 0x26)
+    Start-Sleep -Milliseconds 80
+    [ScreenshotDesktop]::ClickAt($overlay, $innerCx, $innerCy)
+    Start-Sleep -Milliseconds 150
+    [ScreenshotDesktop]::Keys($overlay, 0x0D)
+    Assert-CompletedWithoutPopup '场景12a 方向键 ↓→↑ 往返完成'
+    Start-Sleep -Milliseconds 250
+    $entry12a = Get-LatestEntry
+    if ($entry12a.w -ne $innerW -or $entry12a.h -ne $innerH) {
+        throw "场景12a ↓再↑方向键往返后尺寸未回到内层按钮 ${innerW}×${innerH}，实际 $($entry12a.w)×$($entry12a.h)"
+    }
+
+    $overlay = Open-Overlay
+    [ScreenshotDesktop]::MoveTo($innerCx, $innerCy)
+    Start-Sleep -Milliseconds 600
+    [ScreenshotDesktop]::WheelAt($overlay, $innerCx, $innerCy, 120)
+    Start-Sleep -Milliseconds 80
+    [ScreenshotDesktop]::ClickAt($overlay, $innerCx, $innerCy)
+    Start-Sleep -Milliseconds 150
+    [ScreenshotDesktop]::Keys($overlay, 0x0D)
+    Assert-CompletedWithoutPopup '场景12b 滚轮循环切到顶层窗口完成'
+    Start-Sleep -Milliseconds 250
+    $entry12b = Get-LatestEntry
+    if ($entry12b.w -ne $formW -or $entry12b.h -ne $formH) {
+        throw "场景12b 滚轮索引 -1 循环切层级期望顶层窗口 ${formW}×${formH}，实际 $($entry12b.w)×$($entry12b.h)"
+    }
+
+    $overlay = Open-Overlay
+    [ScreenshotDesktop]::MoveTo($innerCx, $innerCy)
+    Start-Sleep -Milliseconds 600
+    [ScreenshotDesktop]::WheelAt($overlay, $innerCx, $innerCy, -120)
+    Start-Sleep -Milliseconds 80
+    [ScreenshotDesktop]::WheelAt($overlay, $innerCx, $innerCy, 120)
+    Start-Sleep -Milliseconds 80
+    [ScreenshotDesktop]::ClickAt($overlay, $innerCx, $innerCy)
+    Start-Sleep -Milliseconds 150
+    [ScreenshotDesktop]::Keys($overlay, 0x0D)
+    Assert-CompletedWithoutPopup '场景12c 滚轮双向单步往返完成'
+    Start-Sleep -Milliseconds 250
+    $entry12c = Get-LatestEntry
+    if ($entry12c.w -ne $innerW -or $entry12c.h -ne $innerH) {
+        throw "场景12c 滚轮往父层再往回切后尺寸未回到内层按钮 ${innerW}×${innerH}，实际 $($entry12c.w)×$($entry12c.h)"
+    }
+    Write-Host "PASS 场景12 ↓再↑方向键单步往返回到内层按钮 ${innerW}×${innerH}、滚轮循环切到顶层窗口 ${formW}×${formH}、滚轮往父层再往回单步切回内层按钮 ${innerW}×${innerH} 均精确完成"
 } finally {
     if ($null -ne $targetProc -and !$targetProc.HasExited) {
         $targetProc.Kill()

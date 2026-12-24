@@ -1204,6 +1204,39 @@ void main() {
       expect(isAllowedOverlayHotkey('alt+enter'), isTrue);
       expect(isAllowedOverlayHotkey('alt+a'), isTrue);
     });
+
+    test('内联换行组合 Shift+Enter 禁绑给遮罩动作，手改 JSON 也回退默认键', () {
+      final profile = DeviceProfile(
+        self: _fp('a'),
+        alias: 'Desk',
+        platform: DevicePlatform.windows,
+      );
+      for (final action in CaptureAction.values) {
+        expect(isAllowedOverlayHotkey('shift+enter'), isFalse);
+        expect(isAllowedOverlayHotkey('Shift+Enter'), isFalse);
+        expect(
+          () => profile.setCaptureKey(action, 'shift+enter'),
+          throwsArgumentError,
+        );
+      }
+      final json = profile.toJson();
+      json['captureKeys'] = {
+        'region': 'shift+enter',
+        'window': 'shift+enter',
+        'full': 'shift+enter',
+        'copy': 'shift+enter',
+        'pin': 'shift+enter',
+        'cancel': 'shift+enter',
+      };
+      final restored = DeviceProfile.fromJson(json);
+      for (final action in CaptureAction.values) {
+        expect(
+          restored.captureKey(action),
+          defaultCaptureKey(action),
+          reason: action.wireName,
+        );
+      }
+    });
   });
 
   group('KnownDevice', () {
