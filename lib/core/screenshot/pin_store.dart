@@ -97,23 +97,30 @@ final class PinStore {
     double height = 0,
     DateTime? at,
     String? id,
-  }) => _index.locked(() async {
+    bool alwaysOnTop = true,
+  }) {
     final newId = id ?? _newId();
+    if (!isSafePinId(newId)) {
+      throw ArgumentError.value(id, 'id', '不安全的钉图 ID');
+    }
     _checkFileName('$newId.png');
-    final record = PinRecord(
-      id: newId,
-      fileName: '$newId.png',
-      createdAt: (at ?? DateTime.now()).toUtc(),
-      x: x,
-      y: y,
-      width: width,
-      height: height,
-    );
-    final list = await _load();
-    await atomicWriteBytes(File(record.pathIn(directory)), png);
-    await _save([...list, record]);
-    return record;
-  });
+    return _index.locked(() async {
+      final record = PinRecord(
+        id: newId,
+        fileName: '$newId.png',
+        createdAt: (at ?? DateTime.now()).toUtc(),
+        x: x,
+        y: y,
+        width: width,
+        height: height,
+        alwaysOnTop: alwaysOnTop,
+      );
+      final list = await _load();
+      await atomicWriteBytes(File(record.pathIn(directory)), png);
+      await _save([...list, record]);
+      return record;
+    });
+  }
 
   /// Reads a pin's PNG bytes, or null when the file is gone.
   Future<Uint8List?> readPng(PinRecord pin) async {
@@ -166,6 +173,7 @@ final class PinStore {
       for (final item in list)
         if (item.id == pin.id && item.fileName == pin.fileName) item.fileName,
     };
+    if (removedFiles.isEmpty) return;
     final remaining = [
       for (final item in list)
         if (item.id != pin.id || item.fileName != pin.fileName) item,
@@ -177,6 +185,30 @@ final class PinStore {
       }
     }
   });
+
+  /// 按钉图 [id] 删除对应记录及其 PNG 文件，不影响其他钉图或截图历史。
+  ///
+  /// 原生钉图窗口的关闭回调可能早于或晚于后台 `add` 完成到达，按 id 幂等删除
+  /// 可以覆盖「尚未落盘」与「已落盘」两种时序而不抛错。
+  Future<void> removeById(String id) {
+    if (!isSafePinId(id)) {
+      throw ArgumentError.value(id, 'id', '不安全的钉图 ID');
+    }
+    final fileName = '$id.png';
+    return _index.locked(() async {
+      final list = await _load();
+      final remaining = [
+        for (final item in list)
+          if (item.id != id || item.fileName != fileName) item,
+      ];
+      if (remaining.length != list.length) {
+        await _save(remaining);
+      }
+      if (!remaining.any((item) => item.fileName == fileName)) {
+        await _deleteFile(fileName);
+      }
+    });
+  }
 
   /// 只从索引移除 [pin] 对应记录，保留磁盘 PNG 文件。
   ///
@@ -294,3 +326,34 @@ final class PinStore {
     return 'pin-$stamp-$random';
   }
 }
+
+/// 校验外部传入的钉图 ID 是否只含安全字符（用于原生钉图通道参数）。
+bool isSafePinId(String id) =>
+    id.isNotEmpty &&
+    id.length <= 128 &&
+    RegExp(r'^[A-Za-z0-9][A-Za-z0-9_-]*$').hasMatch(id) &&
+    isSafeImageFileName('$id.png') &&
+    !const {
+      'CON',
+      'PRN',
+      'AUX',
+      'NUL',
+      'COM1',
+      'COM2',
+      'COM3',
+      'COM4',
+      'COM5',
+      'COM6',
+      'COM7',
+      'COM8',
+      'COM9',
+      'LPT1',
+      'LPT2',
+      'LPT3',
+      'LPT4',
+      'LPT5',
+      'LPT6',
+      'LPT7',
+      'LPT8',
+      'LPT9',
+    }.contains(id.toUpperCase());

@@ -10,6 +10,17 @@ import 'package:ffi/ffi.dart';
 import 'package:image/image.dart' as img;
 import 'package:win32/win32.dart';
 
+import 'region_candidates.dart';
+
+export 'region_candidates.dart'
+    show
+        RegionCandidateSet,
+        mergeCandidateStacks,
+        mergeNestedCandidateChain,
+        parseCandidatesReply,
+        parseRefineReply,
+        remapPreferredIndex;
+
 const MethodChannel _screenshotUiaChannel = MethodChannel(
   'local_transfer/screenshot_uia',
 );
@@ -17,6 +28,87 @@ const MethodChannel _screenshotUiaChannel = MethodChannel(
 const MethodChannel _overlayKeyChannel = MethodChannel(
   'local_transfer/screenshot_overlay_key',
 );
+
+typedef _SetInlineTextModeNative = Int32 Function(
+  Int32 enabled,
+  Int64 rootHwnd,
+);
+typedef _SetInlineTextModeDart = int Function(int enabled, int rootHwnd);
+
+final _SetInlineTextModeDart? _setInlineTextModeNativeFn = () {
+  if (!Platform.isWindows) return null;
+  try {
+    return DynamicLibrary.process()
+        .lookupFunction<_SetInlineTextModeNative, _SetInlineTextModeDart>(
+          'LocalTransferSetInlineTextMode',
+        );
+  } on Object {
+    // 非 Windows 测试进程或旧宿主未导出该符号时返回 null，回退通道同步。
+    return null;
+  }
+}();
+
+typedef _IsInlineImeComposingNative = Int32 Function(Int64 rootHwnd);
+typedef _IsInlineImeComposingDart = int Function(int rootHwnd);
+
+final _IsInlineImeComposingDart? _isInlineImeComposingNativeFn = () {
+  if (!Platform.isWindows) return null;
+  try {
+    return DynamicLibrary.process()
+        .lookupFunction<_IsInlineImeComposingNative, _IsInlineImeComposingDart>(
+          'LocalTransferIsInlineImeComposing',
+        );
+  } on Object {
+    return null;
+  }
+}();
+
+/// 同步开关遮罩窗口的原生「内联文字直通模式」（纳秒级直接写原生原子标志，
+/// 不走异步 MethodChannel 队列）。
+///
+/// 返回 true 表示原生已同步生效：开启期间普通字符/方向键/Esc 与 IME 组合键
+/// 直接放行给 Flutter/输入法；非组合态物理 Enter 由原生在 `WM_KEYDOWN` 时刻按
+/// `GetKeyState` 快照经 `keyDown` 精确派发 `enter`/`shift+enter`/`ctrl+enter`
+/// 并消费 `WM_KEYDOWN`（防止快松修饰键误判与 `WM_CHAR` 重复换行），因此可以
+/// 立即把键盘焦点交给内联输入框而不用担心首字母/拼音首键被吞。
+/// 返回 false 表示 FFI 不可用或拒绝句柄（如测试环境或非 Windows），调用方回退通道同步。
+bool setNativeInlineTextMode(bool enabled, {int rootHwnd = 0}) {
+  if (enabled && rootHwnd <= 0) return false;
+  final fn = _setInlineTextModeNativeFn;
+  if (fn == null) return false;
+  try {
+    return fn(enabled ? 1 : 0, enabled ? rootHwnd : 0) == 1;
+  } on Object {
+    return false;
+  }
+}
+
+/// 查询原生 IMM 是否存在非空拼音组合串（`ImmGetCompositionStringW`）。
+/// 用于内联输入框里 Flutter `TextEditingValue.composing` 尚未同步更新时，
+/// 防止把输入法用来确认候选/取消组合的 `Enter`/`Esc` 当成文字提交或退出。
+/// 非 Windows 或 FFI 未导出时返回 false。
+bool isNativeInlineImeComposing() {
+  final fn = _isInlineImeComposingNativeFn;
+  if (fn == null) return false;
+  try {
+    // root_hwnd<=0 时原生内部退回当前进程前台/焦点窗口组合串查询；生产由
+    // CaptureOverlay 传入 _selfHwnd，见 isInlineImeComposingForWindow。
+    return fn(0) != 0;
+  } on Object {
+    return false;
+  }
+}
+
+/// 带遮罩根句柄的 IMM 组合串查询（生产内联使用，句柄未就绪时退回 [isNativeInlineImeComposing]）。
+bool isInlineImeComposingForWindow(int rootHwnd) {
+  final fn = _isInlineImeComposingNativeFn;
+  if (fn == null) return false;
+  try {
+    return fn(rootHwnd > 0 ? rootHwnd : 0) != 0;
+  } on Object {
+    return false;
+  }
+}
 
 /// 通过原生样式（去掉 `WS_THICKFRAME`/`WS_MAXIMIZEBOX`/`WS_MINIMIZEBOX`）
 /// 把窗口配置为不可调整大小（标题栏与四周由 `windowManager.setAsFrameless()`
@@ -103,7 +195,13 @@ bool Function(HWND hwnd)? _enumHandler;
 int _enumWindowsProc(Pointer hwnd, int lparam) {
   final handler = _enumHandler;
   if (handler == null) return TRUE;
-  return handler(HWND(hwnd)) ? TRUE : FALSE;
+  try {
+    return handler(HWND(hwnd)) ? TRUE : FALSE;
+  } on Object {
+    // 绝不让 Dart 异常穿出 EnumWindows 原生回调帧（例如窗口销毁途中
+    // DwmGetWindowAttribute 抛 WindowsException）。
+    return TRUE;
+  }
 }
 
 /// Runs [handler] over every top-level window via `EnumWindows`.
@@ -153,7 +251,7 @@ final class ForeignWindow {
   /// The window handle, as an int because Dart has no HWND type.
   final int hwnd;
 
-  /// The window's caption, empty when it has none.
+  /// 始终为空字符串：热路径禁止跨进程 GetWindowText 防止目标挂起阻塞 UI。
   final String title;
 
   /// The window's frame bounds in physical pixels.
@@ -197,10 +295,39 @@ List<ForeignWindow> topLevelWindows() {
 /// 同进程排除后又返回 null。这里改按 `EnumWindows` 的 Z 序遍历候选窗口，跳过
 /// 本进程的窗口。
 ForeignWindow? windowAtPoint(Offset point) {
-  for (final window in topLevelWindows()) {
-    if (window.bounds.contains(point)) return window;
+  if (!point.isFinite) return null;
+  final self = GetCurrentProcessId();
+  final procId = calloc<Uint32>();
+  ForeignWindow? hit;
+  try {
+    _enumWindows((handle) {
+      if (!IsWindowVisible(handle)) return true;
+      if (_isCloaked(handle)) return true;
+      if (_isExcludedByStyle(handle)) return true;
+      if (IsIconic(handle)) return true;
+      GetWindowThreadProcessId(handle, procId);
+      if (procId.value == self) return true;
+      final rect = calloc<RECT>();
+      try {
+        final bounds = _windowBounds(handle, rect);
+        if (bounds != null && bounds.contains(point)) {
+          hit = ForeignWindow(
+            hwnd: handle.address,
+            title: '',
+            bounds: bounds,
+            processId: procId.value,
+          );
+          return false; // 找到 Z-order 最上层命中窗口即停止枚举，不读任何标题
+        }
+      } finally {
+        calloc.free(rect);
+      }
+      return true;
+    });
+  } finally {
+    calloc.free(procId);
   }
-  return null;
+  return hit;
 }
 
 /// 鼠标位置 [point]（物理像素）下最适合截取的组件或窗口矩形。
@@ -242,6 +369,108 @@ Future<Rect?> regionAtPoint(Offset point) async {
   return windowAtPoint(point)?.bounds;
 }
 
+/// 同步 Win32 快路径获取 [point]（物理像素）处从小到大的嵌套候选边界链。
+///
+/// 原生端在 UI 线程用 Win32 沿 HWND 子链解析，毫秒级返回，不做跨进程 UIA；
+/// 返回的 `rects` 第 0 个是包含 [point] 的最小候选，最后一个通常是顶层窗口
+/// 可视外框。通道不可用或抛 `PlatformException` / `MissingPluginException`
+/// 时才回退到 `windowAtPoint` 单窗口边界，绝不走全量慢枚举作为常态路径。
+Future<RegionCandidateSet> regionCandidatesAtPoint(Offset point) async {
+  if (!Platform.isWindows) {
+    return RegionCandidateSet(rects: const [], queryPoint: point);
+  }
+  try {
+    final reply = await _screenshotUiaChannel.invokeMethod<Object?>(
+      'candidatesAt',
+      [point.dx, point.dy],
+    );
+    if (reply != null) {
+      final parsed = parseCandidatesReply(reply, point);
+      var chain = mergeNestedCandidateChain(parsed.rects, point);
+      final wb = parsed.windowBounds;
+      if (chain.isEmpty && wb != null && wb.contains(point)) {
+        chain = mergeNestedCandidateChain([wb], point);
+      }
+      if (chain.isNotEmpty || parsed.windowHwnd != 0) {
+        return RegionCandidateSet(
+          rects: List<Rect>.unmodifiable(chain),
+          queryPoint: point,
+          windowHwnd: parsed.windowHwnd,
+          windowBounds: parsed.windowBounds,
+          preferredIndex: remapPreferredIndex(
+            parsed.rects,
+            chain,
+            parsed.preferredIndex,
+          ),
+        );
+      }
+    }
+  } on PlatformException {
+    // 通道不可用（旧原生层未实现 candidatesAt 等）时回退窗口边界。
+  } on MissingPluginException {
+    // 测试或未注册原生插件环境回退窗口边界。
+  }
+
+  try {
+    final window = windowAtPoint(point);
+    if (window != null) {
+      final chain = mergeNestedCandidateChain([window.bounds], point);
+      return RegionCandidateSet(
+        rects: List<Rect>.unmodifiable(chain),
+        queryPoint: point,
+        windowHwnd: window.hwnd,
+        windowBounds: window.bounds,
+      );
+    }
+  } on Object {
+    // 枚举窗口也失败时安静返回空候选。
+  }
+  return RegionCandidateSet(rects: const [], queryPoint: point);
+}
+
+/// 常驻 UIA Worker 精化 [point]（物理像素）处的候选边界链。
+///
+/// 原生端始终以 `Success` 返回 `'queryId'` 与 `'candidates'`；这里仅做本地
+/// 规范化，任何异常（超时熔断由原生转空列表、通道异常等）都返回空 `rects`，
+/// 绝不向外抛出，保证 hover 链路安静降级。[queryId] 由调用方递增传入。
+Future<RegionCandidateSet> refineRegionCandidates(
+  Offset point,
+  int topHwnd,
+  int queryId,
+) async {
+  if (!Platform.isWindows) {
+    return RegionCandidateSet(
+      rects: const [],
+      queryPoint: point,
+      windowHwnd: topHwnd,
+    );
+  }
+  try {
+    final reply = await _screenshotUiaChannel.invokeMethod<Object?>(
+      'refineAt',
+      [point.dx, point.dy, topHwnd, queryId],
+    );
+    final parsed = parseRefineReply(reply, point);
+    final chain = mergeNestedCandidateChain(parsed.rects, point);
+    return RegionCandidateSet(
+      rects: List<Rect>.unmodifiable(chain),
+      queryPoint: point,
+      windowHwnd: topHwnd,
+      preferredIndex: remapPreferredIndex(
+        parsed.rects,
+        chain,
+        parsed.preferredIndex,
+      ),
+    );
+  } on Object {
+    return RegionCandidateSet(
+      rects: const [],
+      queryPoint: point,
+      windowHwnd: topHwnd,
+    );
+  }
+}
+
 /// 禁用窗口的 DWM 过渡动画，避免遮罩淡入/淡出污染屏幕像素。
 void disableWindowTransitions(int hwnd) {
   final value = calloc<Uint32>()..value = 1;
@@ -275,8 +504,8 @@ void hideWindowImmediately(int hwnd) {
   ShowWindow(_hwnd(hwnd), SW_HIDE);
 }
 
-/// Reads [handle]'s bounds and caption into a [ForeignWindow], or null when
-/// it has no usable frame.
+/// 读取 [handle] 的可视外框构造 [ForeignWindow]（无有效外框返回 null）。
+/// 标题恒为空字符串：热路径禁止跨进程 GetWindowText，防止目标进程挂起阻塞截图 UI。
 ForeignWindow? _describe(HWND handle, int processId) {
   final rect = calloc<RECT>();
   try {
@@ -284,7 +513,9 @@ ForeignWindow? _describe(HWND handle, int processId) {
     if (bounds == null) return null;
     return ForeignWindow(
       hwnd: handle.address,
-      title: _windowTitle(handle),
+      // 不在主线程热路径同步读取跨进程窗口标题：GetWindowText/WM_GETTEXT 遇到
+      // 挂起进程会阻塞 UI 线程，而截图识别/抓图从不使用标题。
+      title: '',
       bounds: bounds,
       processId: processId,
     );
@@ -300,6 +531,9 @@ bool _isCloaked(HWND hwnd) {
   try {
     DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, value.cast(), sizeOf<DWORD>());
     return value.value != 0;
+  } on WindowsException {
+    // 窗口销毁或 DWM 查询瞬时失败时按非 cloaked 处理。
+    return false;
   } finally {
     calloc.free(value);
   }
@@ -321,24 +555,6 @@ bool _isExcludedByStyle(HWND hwnd) {
     return true;
   }
   return false;
-}
-
-/// The window's caption, or empty when it has none or cannot be read.
-String _windowTitle(HWND hwnd) {
-  final length = GetWindowTextLength(hwnd);
-  if (length.error.isError || length.value <= 0) return '';
-  final buffer = calloc<Uint16>(length.value + 1);
-  try {
-    final read = GetWindowText(
-      hwnd,
-      PWSTR(buffer.cast<Utf16>()),
-      length.value + 1,
-    );
-    if (read.error.isError || read.value <= 0) return '';
-    return buffer.cast<Utf16>().toDartString(length: read.value);
-  } finally {
-    calloc.free(buffer);
-  }
 }
 
 /// The pixels of [rect] — a physical-pixel screen rectangle — as PNG bytes.
@@ -912,6 +1128,38 @@ Rect? physicalWindowRect(int hwnd) {
   } finally {
     calloc.free(rect);
   }
+}
+
+/// 读取窗口在屏幕上的物理像素可视外框（`DWMWA_EXTENDED_FRAME_BOUNDS`，
+/// 不含 Win10/11 窗口四周约 7px 的隐形 DWM 阴影），与 [captureWindow] 的
+/// `PrintWindow` 位图范围完全一致；DWM 查询失败时回退 [physicalWindowRect]。
+Rect? physicalVisibleWindowRect(int hwnd) {
+  final handle = _hwnd(hwnd);
+  if (!IsWindow(handle)) return null;
+  final rect = calloc<RECT>();
+  try {
+    DwmGetWindowAttribute(
+      handle,
+      DWMWA_EXTENDED_FRAME_BOUNDS,
+      rect.cast(),
+      sizeOf<RECT>(),
+    );
+    final width = rect.ref.right - rect.ref.left;
+    final height = rect.ref.bottom - rect.ref.top;
+    if (width > 0 && height > 0) {
+      return Rect.fromLTWH(
+        rect.ref.left.toDouble(),
+        rect.ref.top.toDouble(),
+        width.toDouble(),
+        height.toDouble(),
+      );
+    }
+  } on WindowsException {
+    // 回退到 GetWindowRect。
+  } finally {
+    calloc.free(rect);
+  }
+  return physicalWindowRect(hwnd);
 }
 
 /// 窗口当前所在显示器的物理像素与逻辑像素比例（DPI / 96）。

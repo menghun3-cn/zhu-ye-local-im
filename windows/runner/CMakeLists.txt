@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "firewall_probe.cpp"
   "host_shell.cpp"
   "main.cpp"
+  "native_pin.cpp"
   "screenshot_overlay_key.cpp"
   "screenshot_uia.cpp"
   "utils.cpp"

@@ -10,6 +10,9 @@
 
 #include <imm.h>
 
+#include <atomic>
+#include <cstdint>
+
 #include <map>
 #include <memory>
 #include <mutex>
@@ -36,6 +39,15 @@ struct OverlayState {
 
 std::mutex g_mutex;
 OverlayState g_state;
+// Orthogonal to OverlayState::enabled/bindings: while inline text mode is on
+// for the overlay root, HandleBeforeTranslate passes keys straight through to
+// IME/Flutter except non-composing Enter accelerators (Enter, Shift+Enter,
+// Ctrl+Enter) which are dispatched with their exact native WM_KEYDOWN modifier
+// snapshot so fast modifier release before WM_CHAR cannot misroute pin vs
+// newline, and IME composition never triggers text commit.
+// Toggled synchronously via FFI from Dart on the platform thread.
+std::atomic<bool> g_inline_text_mode{false};
+std::atomic<int64_t> g_inline_text_root{0};
 // Each engine has one plugin registrar. Each map entry holds one AddRef on
 // that engine's core messenger so the messenger itself cannot be freed before
 // teardown. Both maps are only touched while holding g_mutex.
@@ -74,6 +86,11 @@ void ClearOverlayStateLocked() {
   g_state.registrar = nullptr;
   g_state.enabled = false;
   g_state.bindings.clear();
+  // Note: g_inline_text_mode is intentionally NOT cleared here. Dart disables
+  // g_state.enabled asynchronously via setOverlayState(enabled:false) while
+  // inline text is active; clearing the FFI-owned flag here would asynchronously
+  // undo the synchronous inline pass-through. It is owned solely by
+  // LocalTransferSetInlineTextMode and OnOverlayEngineDestroyed.
   if (old_messenger != nullptr) {
     FlutterDesktopMessengerRelease(old_messenger);
   }
@@ -116,8 +133,19 @@ void PruneDeadMessengersLocked() {
 
 void OnOverlayEngineDestroyed(FlutterDesktopPluginRegistrarRef registrar) {
   FlutterDesktopMessengerRef removed_core = nullptr;
+  const HWND registrar_root = RegistrarRootWindow(registrar);
   {
     std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_inline_text_mode.load(std::memory_order_relaxed)) {
+      const HWND inline_root = reinterpret_cast<HWND>(
+          static_cast<LONG_PTR>(
+              g_inline_text_root.load(std::memory_order_relaxed)));
+      if (registrar_root == nullptr || registrar_root == inline_root ||
+          g_state.registrar == registrar) {
+        g_inline_text_mode.store(false, std::memory_order_relaxed);
+        g_inline_text_root.store(0, std::memory_order_relaxed);
+      }
+    }
     const auto it = g_core_messengers.find(registrar);
     if (it != g_core_messengers.end()) {
       removed_core = it->second;
@@ -288,6 +316,63 @@ bool ConfigureNonResizableWindow(FlutterDesktopPluginRegistrarRef registrar,
                             SWP_FRAMECHANGED) != FALSE;
 }
 
+void ClearInlineTextModeIfWindowInvalid() {
+  if (!g_inline_text_mode.load(std::memory_order_acquire)) {
+    return;
+  }
+  const HWND inline_root = reinterpret_cast<HWND>(static_cast<LONG_PTR>(
+      g_inline_text_root.load(std::memory_order_acquire)));
+  if (inline_root == nullptr || !IsOwnedWindow(inline_root)) {
+    g_inline_text_mode.store(false, std::memory_order_release);
+    g_inline_text_root.store(0, std::memory_order_release);
+  }
+}
+
+}  // namespace
+
+// Returns 1 when inline mode is active and applied (or cleared for enabled==0);
+// returns 0 when enabling was requested with an invalid/foreign root HWND.
+extern "C" __declspec(dllexport) int LocalTransferSetInlineTextMode(
+    int enabled,
+    int64_t root_hwnd) {
+  if (enabled != 0) {
+    HWND hwnd = root_hwnd > 0
+                    ? reinterpret_cast<HWND>(static_cast<LONG_PTR>(root_hwnd))
+                    : nullptr;
+    if (hwnd != nullptr && IsOwnedWindow(hwnd)) {
+      HWND root = ::GetAncestor(hwnd, GA_ROOT);
+      if (root == nullptr) root = hwnd;
+      g_inline_text_root.store(
+          static_cast<int64_t>(reinterpret_cast<LONG_PTR>(root)),
+          std::memory_order_release);
+      g_inline_text_mode.store(true, std::memory_order_release);
+      return 1;
+    }
+  }
+  g_inline_text_mode.store(false, std::memory_order_release);
+  g_inline_text_root.store(0, std::memory_order_release);
+  return 0;
+}
+
+// Returns 1 if an IMM composition string is currently active for the inline
+// overlay (focused HWND inside root_hwnd, falling back to root_hwnd itself).
+extern "C" __declspec(dllexport) int LocalTransferIsInlineImeComposing(
+    int64_t root_hwnd) {
+  HWND root = root_hwnd > 0
+                  ? reinterpret_cast<HWND>(static_cast<LONG_PTR>(root_hwnd))
+                  : ::GetFocus();
+  if (!IsOwnedWindow(root)) return 0;
+  HWND focus = ::GetFocus();
+  if (focus != nullptr && IsOwnedWindow(focus) &&
+      ::GetAncestor(focus, GA_ROOT) ==
+          ::GetAncestor(root, GA_ROOT)) {
+    if (HasActiveCompositionString(focus)) return 1;
+  }
+  return HasActiveCompositionString(root) ? 1 : 0;
+}
+
+namespace {
+
 bool SendOverlayKeyDown(FlutterDesktopMessengerRef messenger,
                         const std::string& accelerator) {
   flutter::EncodableMap payload;
@@ -427,6 +512,67 @@ bool HandleBeforeTranslate(const MSG& msg) {
   // stuck keys in other windows whenever focus moved before release.
   if (msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) {
     return false;
+  }
+  if (g_inline_text_mode.load(std::memory_order_acquire)) {
+    ClearInlineTextModeIfWindowInvalid();
+    const HWND inline_root = reinterpret_cast<HWND>(
+        static_cast<LONG_PTR>(
+            g_inline_text_root.load(std::memory_order_acquire)));
+    if (inline_root != nullptr && IsOwnedWindow(inline_root) &&
+        msg.hwnd != nullptr &&
+        ::GetAncestor(msg.hwnd, GA_ROOT) == inline_root) {
+      // 1) Any key owned by an active IME composition (non-empty IMM comp
+      //    string, or VK_PROCESSKEY destined for the IME) passes untouched:
+      //    Enter/Escape/letters belong to candidate commit or cancel, never
+      //    to inline commit or overlay cancel.
+      if (msg.wParam == VK_PROCESSKEY || HasActiveCompositionString(msg.hwnd)) {
+        return false;
+      }
+      // 2) Non-composing physical Enter is handled right here at WM_KEYDOWN
+      //    with exact native modifier state. Flutter normally delivers Enter's
+      //    KeyDownEvent via WM_CHAR after TranslateMessage; by that time a
+      //    fast Ctrl/Shift release already cleared HardwareKeyboard modifier
+      //    flags (misrouting Ctrl+Enter pin into plain commit, or Shift+Enter
+      //    newline into commit). Swallowing WM_KEYDOWN here also prevents
+      //    WM_CHAR from inserting a duplicate '\n' or '\r'.
+      const WPARAM vk = ResolveEffectiveVk(msg.wParam, msg.lParam);
+      if (vk == VK_RETURN && (msg.lParam & 0x40000000) == 0) {
+        const bool ctrl = (::GetKeyState(VK_CONTROL) < 0);
+        const bool shift = (::GetKeyState(VK_SHIFT) < 0);
+        const bool alt = (::GetKeyState(VK_MENU) < 0);
+        std::string accel;
+        if (ctrl && !alt) {
+          accel = "ctrl+enter";
+        } else if (shift && !alt) {
+          accel = "shift+enter";
+        } else if (!ctrl && !shift && !alt) {
+          accel = "enter";
+        }
+        if (!accel.empty()) {
+          FlutterDesktopMessengerRef messenger_ref = nullptr;
+          {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            PruneDeadMessengersLocked();
+            for (const auto& entry : g_core_messengers) {
+              if (RegistrarRootWindow(entry.first) == inline_root &&
+                  CoreMessengerAvailable(entry.second)) {
+                FlutterDesktopMessengerAddRef(entry.second);
+                messenger_ref = entry.second;
+                break;
+              }
+            }
+          }
+          if (messenger_ref != nullptr) {
+            const bool sent = SendOverlayKeyDown(messenger_ref, accel);
+            FlutterDesktopMessengerRelease(messenger_ref);
+            if (sent) return true;
+          }
+          // Channel unavailable: do not trap the user's Enter -- fall through
+          // so TranslateMessage delivers it to the focused inline TextField.
+        }
+      }
+      return false;
+    }
   }
   // If an IME already owns a non-empty composition string, VK_PROCESSKEY
   // keys (letters, Enter, Escape, etc.) belong to the IME so the user can

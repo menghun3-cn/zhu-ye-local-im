@@ -278,4 +278,115 @@ void main() {
       );
     },
   );
+
+  group('文字标注字号、copyWith、隐藏下标与多行渲染', () {
+    test('默认字号兼容旧公式，fontSize 显式覆盖生效，异常值安全回退', () {
+      const legacy = OverlayAnnotation(
+        tool: OverlayAnnotationTool.text,
+        color: Colors.red,
+        points: [Offset.zero],
+        text: 'A',
+        strokeWidth: 6,
+      );
+      expect(effectiveTextFontSize(legacy), 36);
+
+      final sized = legacy.copyWith(fontSize: 32);
+      expect(effectiveTextFontSize(sized), 32);
+      expect(measureOverlayText(sized).width, greaterThan(0));
+      expect(overlayTextStyle(sized, scale: 2).fontSize, 64);
+      expect(overlayTextStyle(sized, scale: 2).height, kTextLineHeight);
+
+      expect(textFontSizeFor(2), 6);
+      expect(textFontSizeFor(0), 18);
+      expect(textFontSizeFor(double.nan), 18);
+      expect(textFontSizeFor(null, strokeWidth: 1), 6);
+    });
+
+    test('copyWith 保留未修改字段，updatedWith 保留 fontSize', () {
+      const original = OverlayAnnotation(
+        tool: OverlayAnnotationTool.text,
+        color: Colors.red,
+        points: [Offset(10, 20)],
+        text: '原文',
+        strokeWidth: 4,
+        fontSize: 24,
+      );
+      final moved = original.copyWith(points: [const Offset(50, 60)]);
+      expect(moved.points, [const Offset(50, 60)]);
+      expect(moved.text, '原文');
+      expect(moved.color, Colors.red);
+      expect(moved.strokeWidth, 4);
+      expect(moved.fontSize, 24);
+
+      final updated = original.updatedWith(const Offset(70, 80));
+      expect(updated.points, [const Offset(70, 80)]);
+      expect(updated.fontSize, 24);
+    });
+
+    test('hiddenIndices 用集合内容比较，内容变化触发重绘', () {
+      const item = OverlayAnnotation(
+        tool: OverlayAnnotationTool.text,
+        color: Colors.red,
+        points: [Offset.zero],
+        text: '文',
+      );
+      const a = OverlayAnnotationPainter(
+        annotations: [item],
+        pixelRatio: 1,
+        hiddenIndices: {0},
+      );
+      const same = OverlayAnnotationPainter(
+        annotations: [item],
+        pixelRatio: 1,
+        hiddenIndices: {0},
+      );
+      const different = OverlayAnnotationPainter(
+        annotations: [item],
+        pixelRatio: 1,
+        hiddenIndices: {1},
+      );
+      expect(a.shouldRepaint(same), isFalse);
+      expect(a.shouldRepaint(different), isTrue);
+    });
+
+    testWidgets('多行文字与字号覆盖在 1:1 合成后生成预期颜色像素且不抛异常', (tester) async {
+      final solid = img.Image(width: 240, height: 140);
+      img.fill(solid, color: img.ColorRgb8(10, 20, 30));
+      final png = Uint8List.fromList(img.encodePng(solid));
+      const annotations = [
+        OverlayAnnotation(
+          tool: OverlayAnnotationTool.text,
+          color: Color(0xFFFF0000),
+          points: [Offset(20, 20)],
+          text: '第一行\n第二行',
+          fontSize: 28,
+        ),
+      ];
+
+      final rendered = await tester.runAsync(
+        () => renderAnnotatedPng(png, annotations),
+      );
+      expect(rendered, isNotNull);
+      final decoded = img.decodePng(rendered!)!;
+      expect(decoded.width, 240);
+      expect(decoded.height, 140);
+
+      var redCount = 0;
+      for (var y = 18; y < 110; y++) {
+        for (var x = 18; x < 130; x++) {
+          final p = decoded.getPixel(x, y);
+          if (p.r > 200 && p.g < 60 && p.b < 60) redCount++;
+        }
+      }
+      expect(redCount, greaterThan(40));
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      expect(
+        () => paintOverlayAnnotations(canvas, annotations, scale: 0.5),
+        returnsNormally,
+      );
+      recorder.endRecording().dispose();
+    });
+  });
 }

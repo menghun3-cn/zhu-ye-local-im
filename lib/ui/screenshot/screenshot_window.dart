@@ -313,50 +313,6 @@ void registerScreenshotWindowPing({
   }());
 }
 
-/// 轮询等待新建钉图子引擎回报「首帧已渲染并显示完成」。
-///
-/// - 返回 `true` 表示钉图已在目标位置显示，调用方可以直接隐藏遮罩，不要再次
-///   `controller.show()`（避免重复激活/抢焦点/位置跳动）。
-/// - 若目标引擎返回 `null`（旧 handler 未实现该方法，或测试中未模拟具体返回值），
-///   说明跨引擎 handler 已在线应答，视为就绪返回 `true`。
-/// - `CHANNEL_UNREGISTERED` 是冷启动 Dart handler 尚未注册的正常信号，短间隔重试。
-/// - 超时或引擎已死时返回 `false`，调用方负责兜底显示。
-Future<bool> waitForPinWindowShown(
-  WindowController controller, {
-  Duration timeout = const Duration(seconds: 5),
-  bool Function()? isCancelled,
-  bool Function(String windowId)? isWindowRegistered,
-}) async {
-  final deadline = DateTime.now().add(timeout);
-  var lastRegistryCheck = DateTime.fromMillisecondsSinceEpoch(0);
-  var knownRegistered = true;
-  while (true) {
-    if (isCancelled?.call() ?? false) return false;
-    try {
-      final ready = await controller
-          .invokeMethod<bool>('pinShown')
-          .timeout(const Duration(milliseconds: 500));
-      if (ready == true || ready == null) return true;
-    } on WindowChannelException catch (error) {
-      if (error.code != 'CHANNEL_UNREGISTERED') return false;
-    } on TimeoutException {
-      // 单次查询超时后继续按总 deadline 重试，让调用方统一兜底显示。
-    } on Object {
-      return false;
-    }
-    if (isCancelled?.call() ?? false) return false;
-    if (!DateTime.now().isBefore(deadline)) return false;
-    if (isWindowRegistered != null &&
-        DateTime.now().difference(lastRegistryCheck) >=
-            const Duration(milliseconds: 400)) {
-      lastRegistryCheck = DateTime.now();
-      knownRegistered = isWindowRegistered(controller.windowId);
-      if (!knownRegistered) return false;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 25));
-  }
-}
-
 final Map<String, Future<WindowController>> _openingWindows = {};
 
 String _windowKey(
