@@ -14,6 +14,8 @@ import 'package:window_manager/window_manager.dart';
 import '../../../core/core.dart';
 import '../capture_key_names.dart';
 import '../native/win_desktop.dart';
+import '../native/native_pin.dart';
+import '../native/native_pin_host.dart';
 import '../overlay_annotation.dart';
 import '../screenshot_window.dart';
 import '../toolbar_placement.dart';
@@ -113,7 +115,6 @@ class CaptureOverlay extends StatefulWidget {
     this.setCaptureExclusion = setWindowCaptureExclusion,
     this.setInlineTextModeFn,
     this.isNativeImeComposingFn,
-    this.pinReadyTimeout = const Duration(seconds: 5),
     this.devicePixelRatio,
     this.virtualScreenRect,
     this.cursorPosition,
@@ -155,8 +156,6 @@ class CaptureOverlay extends StatefulWidget {
   /// 测试可注入的原生 IMM 组合串查询；生产默认走 FFI [isNativeInlineImeComposing]。
   final bool Function()? isNativeImeComposingFn;
 
-  /// 等待钉图窗口回报已显示的最长时长，超时后遮罩自行隐藏兜底。
-  final Duration pinReadyTimeout;
   final double? devicePixelRatio;
   final Rect? virtualScreenRect;
 
@@ -2885,12 +2884,8 @@ class _CaptureOverlayState extends State<CaptureOverlay>
     _syncNativeOverlayState(ready: false);
     var outcome = CaptureOutcome.failed;
     String? failureMessage;
-    WindowController? pinController;
     try {
-      final result = await _capture(
-        pin: pin,
-        onPinWindowCreated: (controller) => pinController = controller,
-      );
+      final result = await _capture(pin: pin);
       outcome = result.outcome;
       failureMessage = result.failureMessage;
     } on Object catch (error, stackTrace) {
@@ -2900,19 +2895,7 @@ class _CaptureOverlayState extends State<CaptureOverlay>
     if (outcome == CaptureOutcome.copied || outcome == CaptureOutcome.pinned) {
       // 已打开的历史窗口静默刷新列表（未打开时不创建任何窗口、不抢焦点）。
       unawaited(notifyOpenScreenshotWindows(ScreenshotWindowKind.history));
-      // 钉图在子引擎里完成首帧渲染并 show() 之前，遮罩保持可见，
-      // 在原选框位置铺定格原图 + 蓝框，做到画面连续不空屏；等钉图确认
-      // 显示（或超时兜底）后再隐藏遮罩。
-      if (pin && outcome == CaptureOutcome.pinned) {
-        setState(() {
-          _awaitingPinReady = true;
-        });
-        _rootFocusNode.requestFocus();
-        _syncNativeOverlayState(ready: true);
-        await _waitForPinWindowShown(pinController, run);
-        if (!mounted || run != _captureRunSeq) return;
-        _awaitingPinReady = false;
-      }
+      // 原生钉图在同一轮通道调用内完成上屏；这里隐藏遮罩即可释放选区。
       _setOverlayCaptureExcluded(false);
       try {
         await windowManager.hide();
@@ -2963,6 +2946,29 @@ class _CaptureOverlayState extends State<CaptureOverlay>
     if (rect == null || rect.isEmpty) {
       return (outcome: CaptureOutcome.failed, failureMessage: '抓图区域无效，请重新框选');
     }
+    final captureHwnd = await _tryGetWindowId();
+    var excluded = false;
+    var overlayPrepared = false;
+    // 原生钉图快路径：抓 RGBA 裸像素 -> 内存合成标注 -> 直接创建原生钉图窗口，
+    // 全程无 PNG 编解码、无剪贴板 PNG 解码、无子引擎冷启动、无先落盘后显示。
+    // 仅 Windows 生产宿主支持；测试环境未注入原生通道时自然回退旧路径。
+    if (pin &&
+        Platform.isWindows &&
+        widget.copyToClipboardFn == null &&
+        widget.captureScreenPixels == null &&
+        widget.captureWindowPixels == null &&
+        widget.args.pinPath != null) {
+      // WDA_EXCLUDEFROMCAPTURE 不可用时必须先隐藏遮罩并刷新桌面合成，
+      // 否则原生抓图会把遮罩本身一起抓进钉图。准备步骤只执行一次，
+      // 原生通道不可用回退旧路径时复用该状态，避免重复隐藏或重复回调。
+      excluded = await _prepareOverlayForCapture(captureHwnd);
+      overlayPrepared = true;
+      final shown = await _captureNativePin(
+        rect,
+        targetWindow: _mode == _Mode.window ? _targetWindow : null,
+      );
+      if (shown != null) return shown;
+    }
     // 窗口模式优先使用已选中的目标窗口句柄；仅兼容旧的仅设 _selection 路径时兜底重查。
     // 绝不因窗口几何中心后来被弹窗覆盖而改抓另一个窗口。
     var targetWindow = _mode == _Mode.window ? _targetWindow : null;
@@ -2997,28 +3003,9 @@ class _CaptureOverlayState extends State<CaptureOverlay>
     final captureBounds = captureRectBounds ?? rect;
     final origin = captureBounds.topLeft;
     final annotations = _annotationsForOrigin(origin);
-    final hwnd = await _tryGetWindowId();
-    // 优先用 WDA_EXCLUDEFROMCAPTURE 让截屏 API 忽略遮罩：遮罩窗口本身全程可见，
-    // 用户眼前的选框画面连一帧都不消失。
-    final excluded = _setOverlayCaptureExcluded(true, hwnd: hwnd);
-    if (!excluded) {
-      // 老系统回退：抓图瞬间隐藏遮罩并刷桌面合成；抓完立刻铺定格图过渡。
-      _overlayVisible = false;
-      _syncNativeOverlayState(ready: false);
-      await windowManager.hide();
-      if (widget.beforePixels != null) {
-        await widget.beforePixels!(hwnd ?? 0);
-      } else if (hwnd != null) {
-        hideWindowImmediately(hwnd);
-        disableWindowTransitions(hwnd);
-        flushDesktopComposition();
-        flushDesktopComposition();
-      } else {
-        await Future<void>.delayed(const Duration(milliseconds: 80));
-      }
-    } else if (hwnd != null) {
-      if (widget.beforePixels != null) await widget.beforePixels!(hwnd);
-      disableWindowTransitions(hwnd);
+    final hwnd = captureHwnd;
+    if (!overlayPrepared) {
+      excluded = await _prepareOverlayForCapture(hwnd);
     }
     Uint8List? png;
     var width = 0;
@@ -3105,6 +3092,204 @@ class _CaptureOverlayState extends State<CaptureOverlay>
     return (outcome: outcome, failureMessage: failureMessage);
   }
 
+  /// 原生钉图快路径。返回 null 表示原生通道不可用，交由既有路径回退。
+  Future<({CaptureOutcome outcome, String? failureMessage})?> _captureNativePin(
+    Rect rect, {
+    ForeignWindow? targetWindow,
+  }) async {
+    ({Uint8List rgba, int width, int height, int left, int top})? captured;
+    if (targetWindow != null) {
+      captured = await NativePin.captureBgra(hwnd: targetWindow.hwnd);
+    } else {
+      captured = await NativePin.captureBgra(
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      );
+    }
+    if (captured == null) return null;
+    final capturedSize = (width: captured.width, height: captured.height);
+    final originPhysical = Offset(
+      captured.left.toDouble(),
+      captured.top.toDouble(),
+    );
+    final annotations = _annotationsForOrigin(originPhysical);
+    final rgba = await paintAnnotationsIntoRawRgba(
+      captured.rgba,
+      captured.width,
+      captured.height,
+      annotations,
+    );
+    final key = 'native-${NativePinHost.allocatePinId()}';
+    final pinId = NativePinHost.allocatePinId();
+    final hwnd = await _showNativePinAsync(
+      key: key,
+      rgba: rgba,
+      width: captured.width,
+      height: captured.height,
+      x: originPhysical.dx,
+      y: originPhysical.dy,
+      pinId: pinId,
+      pinPath: widget.args.pinPath,
+      libraryPath: widget.args.libraryPath,
+    );
+    if (hwnd == null) return null;
+    if (hwnd <= 0) {
+      return (
+        outcome: CaptureOutcome.failed,
+        failureMessage: '剪贴板被占用，写入失败，请重试',
+      );
+    }
+    Uint8List? png;
+    try {
+      png = await encodeRgbaToPng(
+        rgba,
+        capturedSize.width,
+        capturedSize.height,
+      );
+    } on Object catch (error, stackTrace) {
+      stderr.writeln('原生钉图像素编码异常：$error\n$stackTrace');
+    }
+    if (png == null) {
+      await NativePin.closePin(key);
+      return (
+        outcome: CaptureOutcome.pinFailed,
+        failureMessage: '钉图编码失败：截图已复制到剪贴板，请重试',
+      );
+    }
+    final pinPath = widget.args.pinPath;
+    final persisted =
+        pinPath == null ||
+        await _persistNativePin(
+          key: key,
+          pinId: pinId,
+          pinPath: pinPath,
+          png: png,
+          fallbackX: originPhysical.dx,
+          fallbackY: originPhysical.dy,
+          fallbackWidth: capturedSize.width.toDouble(),
+          fallbackHeight: capturedSize.height.toDouble(),
+        );
+    final libraryPath = widget.args.libraryPath;
+    if (libraryPath != null) {
+      try {
+        await ScreenshotLibrary(
+          libraryPath,
+        ).add(png: png, width: capturedSize.width, height: capturedSize.height);
+      } on Object catch (error, stackTrace) {
+        stderr.writeln('截图写入历史失败：$error\n$stackTrace');
+      }
+    }
+    unawaited(notifyOpenScreenshotWindows(ScreenshotWindowKind.history));
+    if (!persisted) {
+      return (
+        outcome: CaptureOutcome.pinFailed,
+        failureMessage: '钉图保存失败：截图已复制到剪贴板并写入历史，可在历史窗口查看',
+      );
+    }
+    return (outcome: CaptureOutcome.pinned, failureMessage: null);
+  }
+
+  Future<bool> _persistNativePin({
+    required String key,
+    required String pinId,
+    required String pinPath,
+    required Uint8List png,
+    required double fallbackX,
+    required double fallbackY,
+    required double fallbackWidth,
+    required double fallbackHeight,
+  }) async {
+    final store = PinStore(pinPath);
+    try {
+      final before = await NativePin.isPinAlive(key);
+      if (before == null) {
+        throw StateError('无法读取原生钉图初始状态');
+      }
+      if (before['alive'] != true) {
+        await store.removeById(pinId);
+        return true;
+      }
+      double number(String field, double fallback) {
+        final value = before[field];
+        return value is num && value.isFinite ? value.toDouble() : fallback;
+      }
+
+      final record = await store.add(
+        png: png,
+        x: number('x', fallbackX),
+        y: number('y', fallbackY),
+        width: number('width', fallbackWidth),
+        height: number('height', fallbackHeight),
+        id: pinId,
+        alwaysOnTop: before['alwaysOnTop'] != false,
+      );
+
+      // 落盘期间窗口可能被拖动、切换置顶或关闭。落盘完成后取一次窗口
+      // 的最终状态；已关闭则立即移除记录，覆盖“先删后写”的竞态。
+      final after = await NativePin.isPinAlive(key);
+      if (after == null) {
+        throw StateError('无法读取原生钉图最终状态');
+      }
+      if (after['alive'] != true) {
+        await store.removeById(pinId);
+        return true;
+      }
+      double finalNumber(String field, double fallback) {
+        final value = after[field];
+        return value is num && value.isFinite ? value.toDouble() : fallback;
+      }
+
+      await store.update(
+        record.copyWith(
+          x: finalNumber('x', record.x),
+          y: finalNumber('y', record.y),
+          width: finalNumber('width', record.width),
+          height: finalNumber('height', record.height),
+          alwaysOnTop: after['alwaysOnTop'] != false,
+          clickThrough: false,
+        ),
+      );
+      return true;
+    } on Object catch (error) {
+      await NativePin.closePin(key);
+      try {
+        await store.removeById(pinId);
+      } on Object catch (cleanupError) {
+        debugPrint('原生钉图失败后的记录清理失败：$cleanupError');
+      }
+      debugPrint('原生钉图落盘失败，已回滚钉图：$error');
+      return false;
+    }
+  }
+
+  Future<int?> _showNativePinAsync({
+    required String key,
+    required Uint8List rgba,
+    required int width,
+    required int height,
+    required double x,
+    required double y,
+    required String pinId,
+    required String? pinPath,
+    required String? libraryPath,
+  }) async {
+    final reply = await NativePin.show(
+      key: key,
+      rgba: rgba,
+      width: width,
+      height: height,
+      x: x,
+      y: y,
+      pinId: pinId,
+      pinPath: pinPath,
+      libraryPath: libraryPath,
+      copyToClipboard: true,
+    );
+    return reply == null ? null : (reply.copied ? reply.hwnd : 0);
+  }
+
   Future<Uint8List?> _captureWindowPixelsSafely(
     int hwnd,
     Rect fallbackBounds,
@@ -3173,26 +3358,31 @@ class _CaptureOverlayState extends State<CaptureOverlay>
     return ok;
   }
 
-  Future<void> _waitForPinWindowShown(
-    WindowController? controller,
-    int run,
-  ) async {
-    if (controller == null) return;
-    final confirmed = await waitForPinWindowShown(
-      controller,
-      timeout: widget.pinReadyTimeout,
-      isCancelled: () =>
-          !mounted || run != _captureRunSeq || !_awaitingPinReady,
-    );
-    if (!confirmed && mounted && run == _captureRunSeq && _awaitingPinReady) {
-      // 兜底：子引擎异常迟迟未回报时，显式调一次原生 show，绝不让钉图丢失。
-      // 仅限本次运行未被取消（Esc / 重新呼出）时执行。
-      try {
-        await controller.show();
-      } on Object {
-        // 窗口可能已关闭。
+  /// 让本次抓图不包含遮罩，并保持抓图期间遮罩不可交互。
+  ///
+  /// 返回 true 表示系统支持 WDA_EXCLUDEFROMCAPTURE，遮罩可继续显示；返回 false
+  /// 表示已对老系统执行隐藏与桌面合成刷新。结束后由完成/失败路径统一恢复状态。
+  Future<bool> _prepareOverlayForCapture(int? hwnd) async {
+    final excluded = _setOverlayCaptureExcluded(true, hwnd: hwnd);
+    if (!excluded) {
+      _overlayVisible = false;
+      _syncNativeOverlayState(ready: false);
+      await windowManager.hide();
+      if (widget.beforePixels != null) {
+        await widget.beforePixels!(hwnd ?? 0);
+      } else if (hwnd != null) {
+        hideWindowImmediately(hwnd);
+        disableWindowTransitions(hwnd);
+        flushDesktopComposition();
+        flushDesktopComposition();
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
       }
+    } else if (hwnd != null) {
+      if (widget.beforePixels != null) await widget.beforePixels!(hwnd);
+      disableWindowTransitions(hwnd);
     }
+    return excluded;
   }
 
   ({int width, int height}) _pngSize(Uint8List png) {

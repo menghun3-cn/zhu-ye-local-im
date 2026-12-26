@@ -312,7 +312,6 @@ void main() {
     Duration doubleClickTimeout = const Duration(milliseconds: 200),
     Map<String, String>? overlayKeys,
     bool Function(int hwnd, bool excluded)? setCaptureExclusion,
-    Duration pinReadyTimeout = const Duration(seconds: 5),
     Future<RegionCandidateSet> Function(Offset point)? onCandidatesAt,
     Future<RegionCandidateSet> Function(Offset point, int topHwnd)?
     onRefineCandidates,
@@ -341,7 +340,6 @@ void main() {
           virtualScreenRect: screenRect,
           cursorPosition: () => initialCursor,
           doubleClickTimeout: doubleClickTimeout,
-          pinReadyTimeout: pinReadyTimeout,
           setCaptureExclusion: setCaptureExclusion ?? (hwnd, excluded) => false,
           regionAt: regionAtFuture ?? (point) async => onRegionAt?.call(point),
           candidatesAt: onCandidatesAt,
@@ -3013,24 +3011,17 @@ void main() {
     );
   });
 
-  testWidgets('WDA 钉图时先显示原图定格层与蓝框，等钉图窗口回报已显示后再隐藏遮罩', (tester) async {
+  testWidgets('WDA 回退钉图完成后直接隐藏遮罩，不再轮询 pinShown', (tester) async {
     final managerCalls = <MethodCall>[];
     final opened = <String>[];
     final copied = <Uint8List>[];
     mockChannels(managerCalls, opened);
-    var pinReady = false;
     var pinShownInvocations = 0;
     messenger.setMockMethodCallHandler(_multiWindowChannels, (call) async {
       if (call.method == 'invokeMethod') {
         final args = call.arguments as Map;
         if (args['method'] == 'pinShown') {
           pinShownInvocations++;
-          if (!pinReady) {
-            throw PlatformException(
-              code: 'CHANNEL_UNREGISTERED',
-              message: 'not ready yet',
-            );
-          }
           return true;
         }
         if (args['method'] == 'ping') return 'pong';
@@ -3055,7 +3046,6 @@ void main() {
           doubleClickTimeout: const Duration(milliseconds: 200),
           regionAt: (_) async => null,
           setCaptureExclusion: (hwnd, excluded) => hwnd > 0,
-          pinReadyTimeout: const Duration(seconds: 5),
           copyToClipboardFn: (bytes) {
             copied.add(bytes);
             return true;
@@ -3078,29 +3068,14 @@ void main() {
 
     await pumpRealAsync(
       tester,
-      done: () => pinShownInvocations > 0,
-      settleSteps: 2,
+      done: overlayResetAfterHide,
+      maxSteps: 120,
+      settleSteps: 8,
     );
     expect(copied, hasLength(1));
     expect(opened, ['pin']);
-    expect(
-      find.byKey(const Key('overlay-frozen-preview')),
-      findsOneWidget,
-      reason: '钉图尚未回报显示完成时，选框位置应保留原图定格层而非空屏',
-    );
-    expect(
-      managerCalls.map((c) => c.method),
-      isNot(contains('hide')),
-      reason: '钉图显示完成前绝不允许先隐藏遮罩造成选框消失空档',
-    );
-
-    pinReady = true;
-    await pumpRealAsync(
-      tester,
-      done: () => managerCalls.any((c) => c.method == 'hide'),
-      settleSteps: 8,
-    );
-    expect(pinShownInvocations, greaterThan(1));
+    expect(pinShownInvocations, 0, reason: '同步建窗后不应再轮询子引擎');
+    expect(managerCalls.where((c) => c.method == 'hide'), hasLength(1));
     expect(
       find.byKey(const Key('overlay-frozen-preview')),
       findsNothing,
@@ -3461,26 +3436,17 @@ void main() {
     expect(pins, isEmpty);
   });
 
-  testWidgets('非 WDA 钉图过渡：定格层先重显遮罩并等待 pinShown，期间不最终隐藏，ready 后才 hide 并重置', (
-    tester,
-  ) async {
+  testWidgets('非 WDA 回退钉图：抓图隐藏后重显定格层，建窗完成即最终隐藏并重置', (tester) async {
     final managerCalls = <MethodCall>[];
     final opened = <String>[];
     final copied = <Uint8List>[];
     mockChannels(managerCalls, opened);
-    var pinReady = false;
     var pinShownInvocations = 0;
     messenger.setMockMethodCallHandler(_multiWindowChannels, (call) async {
       if (call.method == 'invokeMethod') {
         final args = call.arguments as Map;
         if (args['method'] == 'pinShown') {
           pinShownInvocations++;
-          if (!pinReady) {
-            throw PlatformException(
-              code: 'CHANNEL_UNREGISTERED',
-              message: 'not ready yet',
-            );
-          }
           return true;
         }
         if (args['method'] == 'ping') return 'pong';
@@ -3506,16 +3472,15 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await pumpRealAsync(
       tester,
-      done: () => pinShownInvocations > 0,
-      maxSteps: 120,
-      settleSteps: 4,
+      done: overlayResetAfterHide,
+      maxSteps: 160,
+      settleSteps: 8,
     );
 
     expect(copied, hasLength(1));
     expect(opened, ['pin']);
-    expect(find.byKey(const Key('overlay-frozen-preview')), findsOneWidget);
     List<String> methods() => managerCalls.map((c) => c.method).toList();
-    expect(methods().where((m) => m == 'hide').length, 1);
+    expect(methods().where((m) => m == 'hide').length, 2);
     final firstHide = methods().indexOf('hide');
     final reShow = managerCalls.indexWhere(
       (c) =>
@@ -3528,27 +3493,8 @@ void main() {
       greaterThan(firstHide),
       reason: '非 WDA 路径定格预览挂载后必须无焦点重显遮罩 ($methods)',
     );
-
-    await pumpRealAsync(tester, maxSteps: 8, settleSteps: 0);
-    expect(find.byKey(const Key('overlay-frozen-preview')), findsOneWidget);
-    expect(
-      methods().where((m) => m == 'hide').length,
-      1,
-      reason: 'pinShown 未就绪前不得执行最终 hide ($methods)',
-    );
-
-    pinReady = true;
-    await pumpRealAsync(
-      tester,
-      done: () =>
-          find.byKey(const Key('overlay-frozen-preview')).evaluate().isEmpty &&
-          methods().lastIndexOf('hide') > reShow,
-      maxSteps: 120,
-      settleSteps: 8,
-    );
-    expect(pinShownInvocations, greaterThan(1));
+    expect(pinShownInvocations, 0, reason: '同步建窗后不应再轮询子引擎');
     expect(overlayResetAfterHide(), isTrue);
-    expect(methods().where((m) => m == 'hide').length, 2);
     expect(
       methods().lastIndexOf('hide'),
       greaterThan(methods().lastIndexOf('show')),
@@ -3556,85 +3502,136 @@ void main() {
     expect(opened, ['pin']);
   });
 
-  testWidgets('钉图等待 pinShown 期间按 Esc 立即取消等待并在极短时间内隐藏重置遮罩', (tester) async {
+  testWidgets('原生钉图快路径直接上屏并落盘原位原尺寸记录', (tester) async {
     final managerCalls = <MethodCall>[];
-    final windowCalls = <MethodCall>[];
     final opened = <String>[];
-    final copied = <Uint8List>[];
     mockChannels(managerCalls, opened);
-    messenger.setMockMethodCallHandler(_windows, (call) async {
-      windowCalls.add(call);
-      if (call.method == 'getWindowDefinition') {
-        return {'windowId': 'esc-pin-overlay', 'windowArgument': ''};
-      }
-      if (call.method == 'getAllWindows') return [];
-      if (call.method == 'createWindow') {
-        final raw = (call.arguments as Map)['arguments'] as String;
-        opened.add(ScreenshotWindowArgs.decode(raw)!.kind.name);
-        return 'pin-window';
-      }
-      return null;
-    });
+    final nativeCalls = <MethodCall>[];
     var pinShownInvocations = 0;
     messenger.setMockMethodCallHandler(_multiWindowChannels, (call) async {
       if (call.method == 'invokeMethod') {
         final args = call.arguments as Map;
         if (args['method'] == 'pinShown') {
           pinShownInvocations++;
-          throw PlatformException(
-            code: 'CHANNEL_UNREGISTERED',
-            message: 'never ready',
-          );
+          return true;
         }
         if (args['method'] == 'ping') return 'pong';
       }
       return null;
     });
+    const nativePinChannel = MethodChannel('local_transfer/native_pin');
+    var aliveQueries = 0;
+    messenger.setMockMethodCallHandler(nativePinChannel, (call) async {
+      nativeCalls.add(call);
+      if (call.method == 'captureBgra') {
+        final args = call.arguments as Map;
+        final width = args['width'] as int;
+        final height = args['height'] as int;
+        return {
+          'pixels': Uint8List(width * height * 4),
+          'width': width,
+          'height': height,
+          'left': args['left'],
+          'top': args['top'],
+        };
+      }
+      if (call.method == 'show') {
+        return {'hwnd': 7201, 'copied': true};
+      }
+      if (call.method == 'isPinAlive') {
+        aliveQueries++;
+        return {
+          'alive': true,
+          'x': 300,
+          'y': 360,
+          'width': 320,
+          'height': 210,
+          'alwaysOnTop': true,
+        };
+      }
+      if (call.method == 'closePin' || call.method == 'closeAll') return null;
+      return null;
+    });
     addTearDown(
       () => messenger.setMockMethodCallHandler(_multiWindowChannels, null),
     );
-
-    await pumpOverlay(
-      tester,
-      screenCaptures: [],
-      copied: copied,
-      onRegionAt: (_) => null,
-      setCaptureExclusion: (hwnd, excluded) => hwnd > 0,
-      pinReadyTimeout: const Duration(seconds: 5),
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(nativePinChannel, null),
     );
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = _screen.size;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CaptureOverlay(
+          args: ScreenshotWindowArgs(
+            kind: ScreenshotWindowKind.capture,
+            libraryPath: directory.path,
+            pinPath: '${directory.path}/pins',
+          ),
+          devicePixelRatio: 1,
+          virtualScreenRect: _screen,
+          cursorPosition: () => const Offset(20, 20),
+          doubleClickTimeout: const Duration(milliseconds: 200),
+          regionAt: (_) async => null,
+          setCaptureExclusion: (hwnd, excluded) => hwnd > 0,
+          beforePixels: (_) async {},
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await pumpRealAsync(tester, maxSteps: 12);
     await pumpManualSelection(tester);
+    managerCalls.clear();
+    nativeCalls.clear();
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    bool finalStateSaved() {
+      try {
+        final content = File('${directory.path}/pins/pins.json')
+            .readAsStringSync();
+        return content.contains('"upd"');
+      } on FileSystemException {
+        return false;
+      }
+    }
+
     await pumpRealAsync(
       tester,
       done: () =>
-          pinShownInvocations > 0 &&
-          find.byKey(const Key('overlay-frozen-preview')).evaluate().isNotEmpty,
-      maxSteps: 120,
-      settleSteps: 4,
+          overlayResetAfterHide() && aliveQueries >= 2 && finalStateSaved(),
+      maxSteps: 240,
+      settleSteps: 8,
     );
-    expect(managerCalls.map((c) => c.method), isNot(contains('hide')));
-    managerCalls.clear();
-    windowCalls.clear();
-
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
-    // 仅推进 50ms 假时钟即应触发取消与 hide，远小于 5s pinReadyTimeout。
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(managerCalls.map((c) => c.method), contains('hide'));
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
-    await pumpRealAsync(tester, maxSteps: 10, settleSteps: 2);
 
     expect(overlayResetAfterHide(), isTrue);
     expect(find.byKey(const Key('overlay-frozen-preview')), findsNothing);
     expect(find.byKey(const Key('selection-size-badge')), findsNothing);
-    expect(managerCalls.map((c) => c.method), isNot(contains('close')));
-    expect(managerCalls.map((c) => c.method), isNot(contains('destroy')));
-    // 取消后 _captureRunSeq 失效，不得再走 pinReadyTimeout 兜底 show 或二次完成。
-    expect(windowCalls.where((c) => c.method == 'window_show'), isEmpty);
-    expect(copied, hasLength(1));
     expect(managerCalls.where((c) => c.method == 'hide').length, 1);
+    expect(pinShownInvocations, 0);
+    expect(opened, isEmpty, reason: '原生钉图不得冷启动 Flutter 钉图子引擎');
+    final showCall = nativeCalls.singleWhere((c) => c.method == 'show');
+    final showArgs = showCall.arguments as Map;
+    expect(showArgs['pinId'], isA<String>());
+    expect(showArgs['pinPath'], '${directory.path}/pins');
+    expect(showArgs['libraryPath'], directory.path);
+    expect(showArgs['copyToClipboard'], isTrue);
+    expect(aliveQueries, greaterThanOrEqualTo(2));
+
+    final store = PinStore('${directory.path}/pins');
+    final saved = await tester.runAsync(() => store.pins());
+    expect(saved, hasLength(1));
+    final pin = saved!.single;
+    expect(pin.id, showArgs['pinId']);
+    expect([pin.x, pin.y, pin.width, pin.height], [300, 360, 320, 210]);
+    expect(pin.alwaysOnTop, isTrue);
+    final png = await tester.runAsync(() => store.readPng(pin));
+    expect(png, isNotNull);
+    expect(img.decodePng(png!), isNotNull);
   });
 
   testWidgets('画笔闭合小圈保留标注且连续两笔小圈不触发完成，切换箭头原地短击双击仍完成', (tester) async {

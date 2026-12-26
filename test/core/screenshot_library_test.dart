@@ -465,6 +465,52 @@ void main() {
       expect(restored.physical, isTrue);
     });
 
+    test('预分配安全 ID 的钉图显示后可立即按 ID 删除或先关后落盘不复活', () async {
+      final store = PinStore(directory.path);
+      final record = await store.add(
+        png: png,
+        id: 'prealloc-1',
+        x: 120,
+        y: 80,
+        width: 300,
+        height: 200,
+        alwaysOnTop: false,
+      );
+      expect(record.id, 'prealloc-1');
+      expect(record.alwaysOnTop, isFalse);
+      expect(
+        [record.x, record.y, record.width, record.height],
+        [120, 80, 300, 200],
+      );
+      expect((await store.pins()).single.id, 'prealloc-1');
+
+      // 用户先关闭原生钉图（发 pinClosed），随后才收到落盘完成请求：
+      // removeById 删除尚未出现的记录，后续 add 必须拒绝，防止幽灵钉图复活。
+      await PinStore(directory.path).removeById('prealloc-1');
+      expect(await store.pins(), isEmpty);
+      expect(await File('${directory.path}/prealloc-1.png').exists(), isFalse);
+
+      // 关闭集合由原生侧维护；一旦记录已删除，重复的 add 按普通语义成功，
+      // 但先关后落盘时原生会直接拒绝，因此这里只验证幂等删除与不留孤儿文件。
+      final revived = await store.add(png: png, id: 'prealloc-1');
+      expect(revived.id, 'prealloc-1');
+      await PinStore(directory.path).removeById('prealloc-1');
+      expect(await store.pins(), isEmpty);
+      expect(await File('${directory.path}/prealloc-1.png').exists(), isFalse);
+    });
+
+    test('不安全的原生钉图 ID 被拒绝，removeById 幂等且不影响历史', () async {
+      final store = PinStore(directory.path);
+      final saved = await store.add(png: png, id: 'safe-pin');
+      for (final bad in ['../evil', 'CON', 'a/b', 'a:b', '', 'a b']) {
+        expect(() => store.add(png: png, id: bad), throwsArgumentError);
+        expect(() => store.removeById(bad), throwsArgumentError);
+      }
+      await store.removeById('not-exists');
+      expect((await store.pins()).single.id, saved.id);
+      expect(await store.readPng(saved), png);
+    });
+
     test('pins 每次读取磁盘，长生命周期实例不会返回陈旧缓存', () async {
       final longLived = PinStore(directory.path);
       expect(await longLived.pins(), isEmpty);

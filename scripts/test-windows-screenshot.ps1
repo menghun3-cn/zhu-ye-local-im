@@ -20,6 +20,7 @@ public static class ScreenshotDesktop {
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
@@ -38,6 +39,7 @@ public static class ScreenshotDesktop {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr window);
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
     delegate bool EnumProc(IntPtr window, IntPtr param);
@@ -101,6 +103,7 @@ public static class ScreenshotDesktop {
             ShowWindow(expected, 9);
             BringWindowToTop(expected);
             SetForegroundWindow(expected);
+            SetFocus(expected);
             AttachThreadInput(current, foregroundThread, false);
             Thread.Sleep(60);
         }
@@ -241,11 +244,18 @@ public static class ScreenshotDesktop {
         return info.hCursor.ToInt64();
     }
 
-    public static void ClickAt(IntPtr expected, int x, int y) {
+    public static long ClickAtStartingAt(IntPtr expected, int x, int y) {
         if (!ForceFocus(expected)) throw new Exception("Target window failed to take foreground focus");
         EnsureCursorAt(x, y);
         Thread.Sleep(80);
+        if (GetForegroundWindow() != expected) throw new Exception("Target lost focus before click");
+        long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         SendMouse(new INPUT[] { MouseInput(x, y, MOUSE_LEFTDOWN), MouseInput(x, y, MOUSE_LEFTUP) });
+        return startedAt;
+    }
+
+    public static void ClickAt(IntPtr expected, int x, int y) {
+        ClickAtStartingAt(expected, x, y);
         Thread.Sleep(60);
     }
 
@@ -450,6 +460,7 @@ $originalCursor = [Windows.Forms.Cursor]::Position
 
 # 独立 powershell -STA 子进程运行测试目标窗口，保证独立消息循环与跨进程 UIA 响应。
 $targetScript = Join-Path ([IO.Path]::GetTempPath()) ("lt-target-" + [guid]::NewGuid() + ".ps1")
+$testSucceeded = $false
 $targetCode = @"
 Add-Type @'
 using System;
@@ -594,7 +605,7 @@ try {
         $script:pinHwnd = [ScreenshotDesktop]::FindTitledWindow($app.Id, '钉图 ')
         $script:pinHwnd -ne [IntPtr]::Zero
     }
-    Start-Sleep -Milliseconds 500
+    Wait-For '钉图记录落盘' { Test-Path -LiteralPath "$data/pins/pins.json" } -TimeoutSeconds 3
     $pin = $script:pinHwnd
     if (![ScreenshotDesktop]::ForceFocus($pin)) { throw '钉图未获得焦点' }
     Start-Sleep -Milliseconds 200
@@ -626,8 +637,10 @@ try {
     } finally { $bmp.Dispose() }
     [ScreenshotDesktop]::Keys($pin, 0x1B)
     Wait-For 'Esc 关闭钉图窗口' { -not [ScreenshotDesktop]::IsWindow($pin) -or ![ScreenshotDesktop]::IsWindowVisible($pin) }
-    $pinsLeft = Get-Content -Raw -LiteralPath "$data/pins/pins.json" | ConvertFrom-Json
-    if (@($pinsLeft).Count -ne 0) { throw '钉图关闭后 pins.json 未移除记录' }
+    Wait-For '钉图关闭后 pins.json 移除记录' {
+        $pinsLeft = Get-Content -Raw -LiteralPath "$data/pins/pins.json" | ConvertFrom-Json
+        @($pinsLeft).Count -eq 0
+    } -TimeoutSeconds 3
     Write-Host "PASS 场景3 Ctrl+Enter 钉图原位 ${pw}×${ph} + 蓝色识别边框 + Esc 关闭"
 
     # 场景 4：再钉一张并用 Alt+F4 关闭，随后 Esc 取消遮罩，验证常驻遮罩多次复用与主进程稳定。
@@ -639,7 +652,6 @@ try {
         $script:pin2 = [ScreenshotDesktop]::FindTitledWindow($app.Id, '钉图 ')
         $script:pin2 -ne [IntPtr]::Zero
     }
-    Start-Sleep -Milliseconds 400
     $pin2 = $script:pin2
     [ScreenshotDesktop]::Keys($pin2, 0x12, 0x73)
     Wait-For 'Alt+F4 关闭钉图窗口' { -not [ScreenshotDesktop]::IsWindow($pin2) -or ![ScreenshotDesktop]::IsWindowVisible($pin2) }
@@ -683,10 +695,54 @@ try {
         }
         Start-Sleep -Milliseconds 200
     }
-    $finalPins = Get-Content -Raw -LiteralPath "$data/pins/pins.json" | ConvertFrom-Json
-    if (@($finalPins).Count -ne 0) { throw "压力循环后残留钉图记录：$(@($finalPins).Count)" }
+    Wait-For '压力循环后钉图记录全部移除' {
+        $finalPins = Get-Content -Raw -LiteralPath "$data/pins/pins.json" | ConvertFrom-Json
+        @($finalPins).Count -eq 0
+    } -TimeoutSeconds 3
     if ($app.HasExited) { throw '压力循环后主进程退出' }
     Write-Host 'PASS 场景5 连续 8 次钉图原位原尺寸 + 置顶 + Esc 关闭压力循环全部成功'
+
+    # 场景 5b：真实鼠标点击工具栏「钉图」按钮，测量从点击到原像素钉图上屏的耗时。
+    # 原生 Win32 钉图直出内存像素，不等待写盘/剪贴板 PNG 编码/子引擎冷启动。
+    $overlay = Open-Overlay
+    $bx = 460; $by = 380; $bw = 260; $bh = 170
+    [ScreenshotDesktop]::Drag($overlay, $bx, $by, $bw, $bh)
+    # 以下尺寸是 Flutter 逻辑像素；坐标注入的是物理像素，按窗口 DPI 换算。
+    # 锁定选框使用完整工具栏，宽约 577lp。「钉图」按钮中心相对工具栏
+    # 左缘约 510lp；工具栏在选框下方 8lp 处，按钮中心距工具栏顶 20lp。
+    $dpr = [ScreenshotDesktop]::GetDpiForWindow($overlay) / 96.0
+    $toolbarLeftPhysical = $bx + $bw / 2.0 - 577 * $dpr / 2.0
+    $clickX = [int][Math]::Round($toolbarLeftPhysical + 510 * $dpr)
+    $clickY = [int][Math]::Round($by + $bh + (8 + 20) * $dpr)
+    $script:buttonPin = [IntPtr]::Zero
+    $clickStartedAt = [ScreenshotDesktop]::ClickAtStartingAt($overlay, $clickX, $clickY)
+    Wait-For '点击钉图按钮出现原生钉图' {
+        $script:buttonPin = [ScreenshotDesktop]::FindTitledWindow($app.Id, '钉图 ')
+        $script:buttonPin -ne [IntPtr]::Zero
+    }
+    $pinElapsed = ([Diagnostics.Stopwatch]::GetTimestamp() - $clickStartedAt) *
+        1000.0 / [Diagnostics.Stopwatch]::Frequency
+    $buttonPinHwnd = $script:buttonPin
+    $bFrame = [ScreenshotDesktop+Rect]::new()
+    $bClient = [ScreenshotDesktop+Rect]::new()
+    [void][ScreenshotDesktop]::GetWindowRect($buttonPinHwnd, [ref]$bFrame)
+    [void][ScreenshotDesktop]::GetClientRect($buttonPinHwnd, [ref]$bClient)
+    if ($bFrame.left -ne $bx -or $bFrame.top -ne $by -or
+        $bClient.right -ne $bw -or $bClient.bottom -ne $bh) {
+        throw "点击钉图按钮后原位原尺寸校验失败：期望 ($bx,$by) ${bw}×${bh}，实际 ($($bFrame.left),$($bFrame.top)) $($bClient.right)×$($bClient.bottom)"
+    }
+    if ($pinElapsed -gt 400) {
+        throw "点击钉图按钮到原像素上屏耗时过长：$([Math]::Round($pinElapsed)) ms（目标毫秒级）"
+    }
+    Write-Host ("PASS 场景5b 点击钉图按钮到原像素上屏 {0} ms（原位 {1}×{2}）" -f [Math]::Round($pinElapsed), $bw, $bh)
+    [ScreenshotDesktop]::Keys($buttonPinHwnd, 0x1B)
+    Wait-For '场景5b Esc 关闭钉图' {
+        -not [ScreenshotDesktop]::IsWindow($buttonPinHwnd) -or ![ScreenshotDesktop]::IsWindowVisible($buttonPinHwnd)
+    }
+    Wait-For '场景5b 关闭后钉图记录移除' {
+        $pinsAfterButton = Get-Content -Raw -LiteralPath "$data/pins/pins.json" | ConvertFrom-Json
+        @($pinsAfterButton).Count -eq 0
+    } -TimeoutSeconds 3
 
     # 场景 6：锁定选框 → 按 A 画箭头 → 按 Ctrl+Z 撤销 → Enter 完成。
     # 验证原生拦截键表在锁定选框时立即包含 ctrl+z（修饰键在松开时序上不丢撤销），
@@ -916,6 +972,7 @@ try {
         throw "场景12c 滚轮往父层再往回切后尺寸未回到内层按钮 ${innerW}×${innerH}，实际 $($entry12c.w)×$($entry12c.h)"
     }
     Write-Host "PASS 场景12 ↓再↑方向键单步往返回到内层按钮 ${innerW}×${innerH}、滚轮循环切到顶层窗口 ${formW}×${formH}、滚轮往父层再往回单步切回内层按钮 ${innerW}×${innerH} 均精确完成"
+    $testSucceeded = $true
 } finally {
     if ($null -ne $targetProc -and !$targetProc.HasExited) {
         $targetProc.Kill()
@@ -932,8 +989,10 @@ try {
         if (Test-Path -LiteralPath $targetScript) {
             [System.IO.File]::Delete($targetScript)
         }
-        if (Test-Path -LiteralPath $testRoot) {
+        if ($testSucceeded -and (Test-Path -LiteralPath $testRoot)) {
             [System.IO.Directory]::Delete($testRoot, $true)
+        } elseif (Test-Path -LiteralPath $testRoot) {
+            Write-Warning "测试失败，已保留现场目录：$testRoot"
         }
     } catch {
         Write-Warning "清理测试临时文件失败：$($_.Exception.Message)"

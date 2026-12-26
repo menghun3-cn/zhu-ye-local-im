@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../../core/core.dart';
 import '../native/win_desktop.dart';
+import '../native/native_pin_host.dart';
 import '../screenshot_window.dart';
 
 /// One annotation stroke, in image-pixel coordinates.
@@ -344,6 +345,7 @@ class _AnnotationEditorState extends State<AnnotationEditor> {
     unawaited(notifyOpenScreenshotWindows(ScreenshotWindowKind.history));
     if (pinRecord != null) {
       unawaited(notifyOpenScreenshotWindows(ScreenshotWindowKind.pin));
+      unawaited(NativePinHost.refreshSavedPin(pinRecord.id));
     }
     await closeScreenshotChildWindow();
   }
