@@ -14,14 +14,21 @@ Status: implemented
 
 该功能仅限 Windows，由四个部分组成，每个部分在 `desktop_multi_window` 的独立 Flutter 引擎中运行：
 
-* **截图遮罩**——一个覆盖虚拟屏幕（`GetSystemMetrics(SM_*VIRTUALSCREEN)`）的窗口，始终置顶并常驻内存复用。默认区域模式下实时悬停自动识别鼠标下的组件或窗口边界（经原生 `local_transfer/screenshot_uia` 通道），单击候选框锁定，已锁定选框内部拖动平移选框、选框外拖动自由框选，拖动超过阈值即重画。光标规则：未锁定候选框、选框外空白处、激活标注工具及窗口/全屏模式为十字准星（`SystemMouseCursors.precise`）；锁定普通区域选框内且无激活标注工具时为四向移动光标（`SystemMouseCursors.move`，提示按住可平移，光标层 `HitTestBehavior.translucent` 不吞事件）。窗口模式（`EnumWindows` 查找遮罩下的目标窗口，`PrintWindow` 截取该窗口）和全屏模式，可在工具栏或可配置遮罩内按键（默认 `Q`/`W`/`E`）中切换。选框内直接标注箭头（`A`）、矩形（`R`）、椭圆（`O`）、画笔（`B`）、文字（`T`）与撤销（`Ctrl+Z`），锁定选框后的工具栏按选框下方 → 上方 → 选框内底部 → 选框内顶部顺序放置（尺寸用 `GlobalKey` 实测）。双击选框（含窗口模式选中窗口、文字工具双击，以及箭头/画笔等标注工具下原地短击形成的双击；或 `Enter` /「完成」按钮）把 PNG 以 `CF_DIB` 写入剪贴板（PNG 解码与 DIB 打包在 `Isolate.run`，Win32 剪贴板调用在主线程，因为 Flutter 的 `Clipboard` 只带文本）并追加进历史，**不弹出截图历史窗口、绝不创建钉图**；已打开的历史窗口通过 `historyChanged` 静默刷新缩略图（不 `show`、不抢焦点）。文字工具在已锁定区域选框内或已选中窗口内单击延迟到系统双击间隔（`GetDoubleClickTime()`，测试可注入 `doubleClickTimeout`）后才弹出遮罩内嵌的 `showDialog` 文字输入框（Flutter 路由而非独立 Win32 窗口；全屏模式无选框则单击立即弹框），双击优先取消该延迟弹框并完成截图；「钉图」按钮或 `Ctrl+Enter` 才执行原位原尺寸钉图。完成与钉图都会把框内标注按物理像素 1:1 合成进 PNG；钉图在子窗口首帧 `show()` 确认（`pinShown`）前保持选框外 42% 暗色蒙层与原图 1:1（`FilterQuality.none`）定格过渡及同规格蓝框，钉图显示后只撤周围蒙层，避免画面闪烁。
+* **截图遮罩**——一个覆盖虚拟屏幕（`GetSystemMetrics(SM_*VIRTUALSCREEN)`）的窗口，始终置顶并常驻内存复用。默认区域模式下实时悬停自动识别鼠标下的组件或窗口边界（经原生 `local_transfer/screenshot_uia` 通道），单击候选框锁定，已锁定选框内部拖动平移选框、选框外拖动自由框选，拖动超过阈值即重画。光标规则：未锁定候选框、选框外空白处、激活标注工具及窗口/全屏模式为十字准星（`SystemMouseCursors.precise`）；锁定普通区域选框内且无激活标注工具时为四向移动光标（`SystemMouseCursors.move`，提示按住可平移，光标层 `HitTestBehavior.translucent` 不吞事件）。窗口模式（`EnumWindows` 查找遮罩下的目标窗口，`PrintWindow` 截取该窗口）和全屏模式，可在工具栏或可配置遮罩内按键（默认 `Q`/`W`/`E`）中切换。选框内直接标注箭头（`A`）、矩形（`R`）、椭圆（`O`）、画笔（`B`）、文字（`T`）与撤销（`Ctrl+Z`），锁定选框后的工具栏按选框下方 → 上方 → 选框内底部 → 选框内顶部顺序放置（尺寸用 `GlobalKey` 实测）。双击选框（含窗口模式选中窗口、以及箭头/画笔等非文字标注工具下原地短击形成的双击；或 `Enter` /「完成」按钮）把 PNG 以 `CF_DIB` 写入剪贴板（PNG 解码与 DIB 打包在 `Isolate.run`，Win32 剪贴板调用在主线程，因为 Flutter 的 `Clipboard` 只带文本）并追加进历史，**不弹出截图历史窗口、绝不创建钉图**；已打开的历史窗口通过 `historyChanged` 静默刷新缩略图（不 `show`、不抢焦点）。文字输入与文字工具双击语义此后已被 Snipaste 式原位内联文字方案取代：`T` 下单击立即在点击处打开内联 `TextField`（不再有模态 `showDialog`、不等双击间隔），已提交文字可拖动位置、选中改样式/删除或双击原位二次编辑，`T` 下双击空白也不再直接完成截图；详见[原位内联文字标注与快速层级自动识别](2026-12-24-screenshot-inline-text-and-auto-region.zh.md)。「钉图」按钮或 `Ctrl+Enter` 才执行原位原尺寸钉图。完成与钉图都会把框内标注按物理像素 1:1 合成进 PNG；钉图在子窗口首帧 `show()` 确认（`pinShown`）前保持选框外 42% 暗色蒙层与原图 1:1（`FilterQuality.none`）定格过渡及同规格蓝框，钉图显示后只撤周围蒙层，避免画面闪烁。
 * **历史**——`ScreenshotLibrary`（索引 JSON + 每条目一个 PNG，上限 20 条），在悬浮网格窗口中展示，可从遮罩、「我的 → 截图」卡片和既有原生 `HostShell` 新增的托盘菜单项进入。
 * **钉图**——`PinStore` 保存 `PinRecord`（物理位置、物理宽高、置顶、鼠标穿透），启动时恢复为无边框置顶窗口（`setAsFrameless` + 原生去 `WS_THICKFRAME` 等样式实现不可缩放，不调 `setResizable(false)`），旧记录宽高为零时从 PNG 原始像素恢复；旧版无 `v: 2` 的逻辑像素坐标经 `PinStore.pins(devicePixelRatio:)` 一次性迁移后，用原生 `SetWindowPos` 按物理像素外框校准并维持置顶。钉图内侧用 `_PinBorderPainter`（`CustomPaint` 物理像素描边）画内 2/dpr 蓝色（`#2B7FFF`）+ 外 1/dpr 深色识别边框，不铺容器底色。所有钉图共享同一进程 ID，每张钉图通过 `windowManager.getId()` 获取自己的 HWND，设置鼠标穿透（`WS_EX_TRANSPARENT | WS_EX_LAYERED`）。关闭钉图可按 Esc、悬停点右上角 ×、右键「关闭」、`Alt+F4` 或托盘「关闭所有钉图」，均只移除该钉图并保留截图历史。
 * **标注编辑器**——历史条目或钉图双击打开的独立编辑器支持箭头、矩形、自由画笔、文字和序号标记，点「完成」时把笔画经 `ui.PictureRecorder` 重放并把 PNG 原地重写；框选阶段的快速标注直接在遮罩选框内完成并合成进本次输出 PNG。
 
 开关和快捷键存在 `DeviceProfile`（`screenshotEnabled`、`screenshotHotkey`，默认 `ctrl+shift+a`——刻意避开 QQ 和微信已在全局占用的 `Ctrl+Alt` 系组合）。主引擎里的 `ScreenshotService` 请 Windows 宿主通过 `local_transfer/screenshot_hotkey`（Runner `RegisterHotKey`/`check` 试注册）注册全局快捷键，并经既有宿主通道更新托盘菜单；子引擎由 Runner 直接注册 `window_manager`、`file_selector_windows`、`screen_retriever` 以及自有通道 `screenshot_uia`、`screenshot_overlay_key`（原生按键快照拦截在 `TranslateMessage` 前解决 `Ctrl+Enter` 修饰键延迟问题）。关闭截图即注销快捷键、隐藏入口，保留钉图和历史。配置中的 `captureKeys` 保存遮罩内的按键绑定。参见[Windows 截图快捷键注册与钉图](../bug-fix/2026-12-23-windows-screenshot-runtime-and-shortcut.zh.md)。
 
-组件与窗口边界自动识别通过 Windows Runner 内的 `screenshot_uia.cpp` 实现（`IUIAutomation` + `ChildWindowFromPointEx`），不引入额外 Dart 插件。跨进程 UIA 查询在后台 `std::thread` 执行（并发上限 2、同进程窗口过滤），Dart 侧悬停节流 32ms、超时 160ms 后回退 `EnumWindows` 的 Z-order 窗口边界，所有计时器在锁定选框、隐藏或销毁时立即取消。
+组件与窗口边界自动识别通过 Windows Runner 内的 `screenshot_uia.cpp` 实现，不引入额外 Dart 插件。
+原先的单阶段 `regionAt` 路径（后台线程 UIA 遍历、32ms 悬停节流、160ms 超时回退 `EnumWindows`
+窗口边界，目前仅为注入旧 `regionAt` 的兼容测试保留）在生产环境已被两段式管线取代：先用
+Win32 `candidatesAt` 立即给出 HWND 与可视外框候选，再用常驻 MTA Worker 池异步执行 UIA
+`refineAt`（`ElementFromHandleBuildCache` + 单路径交互优先 `FindAllBuildCache` 下钻返回
+`preferredIndex`，在未锁定且未手动切层时自动收敛到交互控件整体；按单个窗口句柄 HWND 隔离、
+僵尸槽位退休补员与累计创建线程硬上限），并支持滚轮 / `↑` / `↓` 切换父子层级——手动切层、
+锁定或平移后的选框不会被迟到精化抢动；详见[原位内联文字标注与快速层级自动识别](2026-12-24-screenshot-inline-text-and-auto-region.zh.md)。
 
 ## Consequences
 

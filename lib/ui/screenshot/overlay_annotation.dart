@@ -2,8 +2,72 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/material.dart';
+
+/// 文字标注默认字号（物理像素，与 `strokeWidth == 3` 时的历史字号一致）。
+const double kDefaultTextFontSize = 18;
+
+/// 文字标注行高倍数；预览、内联输入框与 PNG 合成共用，保证字形位置一致。
+const double kTextLineHeight = 1.25;
+
+/// 文字标注的基准字号（物理像素，未乘绘制 [scale]）。
+double effectiveTextFontSize(OverlayAnnotation annotation) =>
+    textFontSizeFor(annotation.fontSize, strokeWidth: annotation.strokeWidth);
+
+double textFontSizeFor(double? fontSize, {double strokeWidth = 3}) {
+  final fallback = math.max(6.0, kDefaultTextFontSize * (strokeWidth / 3));
+  if (fontSize == null || !fontSize.isFinite || fontSize <= 0) return fallback;
+  return math.max(6.0, fontSize);
+}
+
+/// 构造与最终 PNG 合成完全一致的文字样式（逻辑尺寸 = 物理字号 × [scale]）。
+TextStyle overlayTextStyle(OverlayAnnotation annotation, {double scale = 1}) =>
+    TextStyle(
+      color: annotation.color,
+      fontSize: effectiveTextFontSize(annotation) * scale,
+      fontWeight: FontWeight.w600,
+      height: kTextLineHeight,
+    );
+
+/// 文字标注在选框内的软换行宽度（物理像素）：选框剩余可用宽度，至少 48px
+/// 避免贴右缘落笔时一字一行。预览、内联输入框、PNG 合成共用同一口径，
+/// 保证「输入框里看到的换行」与「导出 PNG 里的换行」完全一致。
+double overlayTextWrapWidthPhysical(
+  OverlayAnnotation annotation, {
+  required double selectionWidthPhysical,
+}) {
+  final available = selectionWidthPhysical - annotation.points.first.dx;
+  return math.max(math.min(48.0, selectionWidthPhysical), available);
+}
+
+/// 计算一条文字标注在指定 [scale] 下的排版外框尺寸（相对于文本左上角）。
+/// [maxWidthPhysical] 为选框内的最大排版宽度（物理像素），传入时与预览/导出
+/// 使用相同的软换行边界；为空表示不限宽。
+Size measureOverlayText(
+  OverlayAnnotation annotation, {
+  double scale = 1,
+  double? maxWidthPhysical,
+}) {
+  if (annotation.text.isEmpty) return Size.zero;
+  final painter =
+      TextPainter(
+        text: TextSpan(
+          text: annotation.text,
+          style: overlayTextStyle(annotation, scale: scale),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(
+        maxWidth: maxWidthPhysical != null
+            ? maxWidthPhysical * scale
+            : double.infinity,
+      );
+  try {
+    return painter.size;
+  } finally {
+    painter.dispose();
+  }
+}
 
 enum OverlayAnnotationTool { arrow, rect, ellipse, brush, text }
 
@@ -15,6 +79,7 @@ final class OverlayAnnotation {
     required this.points,
     this.text = '',
     this.strokeWidth = 3,
+    this.fontSize,
   });
 
   final OverlayAnnotationTool tool;
@@ -26,6 +91,9 @@ final class OverlayAnnotation {
   final String text;
   final double strokeWidth;
 
+  /// 文字字号（物理像素）；仅对 `text` 工具有效，为空时按 `strokeWidth` 推导。
+  final double? fontSize;
+
   /// 返回一个新实例：brush 追加一个轨迹点；arrow/rect/ellipse 替换末点；
   /// 若 points 为空则初始化为 [point]。
   OverlayAnnotation updatedWith(Offset point) {
@@ -36,8 +104,9 @@ final class OverlayAnnotation {
       case OverlayAnnotationTool.arrow:
       case OverlayAnnotationTool.rect:
       case OverlayAnnotationTool.ellipse:
-      case OverlayAnnotationTool.text:
         nextPoints = points.isEmpty ? [point] : [...points.take(1), point];
+      case OverlayAnnotationTool.text:
+        nextPoints = [point];
     }
     return OverlayAnnotation(
       tool: tool,
@@ -45,6 +114,25 @@ final class OverlayAnnotation {
       points: nextPoints,
       text: text,
       strokeWidth: strokeWidth,
+      fontSize: fontSize,
+    );
+  }
+
+  OverlayAnnotation copyWith({
+    OverlayAnnotationTool? tool,
+    Color? color,
+    List<Offset>? points,
+    String? text,
+    double? strokeWidth,
+    double? fontSize,
+  }) {
+    return OverlayAnnotation(
+      tool: tool ?? this.tool,
+      color: color ?? this.color,
+      points: points ?? this.points,
+      text: text ?? this.text,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      fontSize: fontSize ?? this.fontSize,
     );
   }
 }
@@ -55,10 +143,16 @@ void paintOverlayAnnotations(
   Canvas canvas,
   List<OverlayAnnotation> annotations, {
   double scale = 1,
+  Size? selectionSizePhysical,
 }) {
   final effectiveScale = scale.isFinite && scale > 0 ? scale : 1.0;
   for (final annotation in annotations) {
-    _paintAnnotation(canvas, annotation, effectiveScale);
+    _paintAnnotation(
+      canvas,
+      annotation,
+      effectiveScale,
+      selectionSizePhysical: selectionSizePhysical,
+    );
   }
 }
 
@@ -88,7 +182,14 @@ Future<Uint8List?> renderAnnotatedPng(
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     canvas.drawImage(sourceImage, Offset.zero, Paint());
-    paintOverlayAnnotations(canvas, annotations, scale: 1);
+    paintOverlayAnnotations(
+      canvas,
+      annotations,
+      selectionSizePhysical: Size(
+        sourceImage.width.toDouble(),
+        sourceImage.height.toDouble(),
+      ),
+    );
     picture = recorder.endRecording();
 
     renderedImage = await picture.toImage(
@@ -122,20 +223,38 @@ class OverlayAnnotationPainter extends CustomPainter {
     required this.annotations,
     required this.pixelRatio,
     this.draft,
+    this.hiddenIndices = const <int>{},
   });
 
   final List<OverlayAnnotation> annotations;
   final double pixelRatio;
   final OverlayAnnotation? draft;
 
+  /// 内联二次编辑期间暂时不在画布底层绘制的标注下标（避免与输入框重影）。
+  final Set<int> hiddenIndices;
+
   @override
   void paint(Canvas canvas, Size size) {
     final ratio = pixelRatio.isFinite && pixelRatio > 0 ? pixelRatio : 1.0;
     final scale = 1 / ratio;
-    paintOverlayAnnotations(canvas, annotations, scale: scale);
+    final selectionSizePhysical = Size(size.width * ratio, size.height * ratio);
+    for (var i = 0; i < annotations.length; i++) {
+      if (hiddenIndices.contains(i)) continue;
+      _paintAnnotation(
+        canvas,
+        annotations[i],
+        scale,
+        selectionSizePhysical: selectionSizePhysical,
+      );
+    }
     final currentDraft = draft;
     if (currentDraft != null) {
-      paintOverlayAnnotations(canvas, [currentDraft], scale: scale);
+      paintOverlayAnnotations(
+        canvas,
+        [currentDraft],
+        scale: scale,
+        selectionSizePhysical: selectionSizePhysical,
+      );
     }
   }
 
@@ -143,14 +262,16 @@ class OverlayAnnotationPainter extends CustomPainter {
   bool shouldRepaint(OverlayAnnotationPainter oldDelegate) =>
       !listEquals(oldDelegate.annotations, annotations) ||
       oldDelegate.pixelRatio != pixelRatio ||
-      oldDelegate.draft != draft;
+      oldDelegate.draft != draft ||
+      !setEquals(oldDelegate.hiddenIndices, hiddenIndices);
 }
 
 void _paintAnnotation(
   Canvas canvas,
   OverlayAnnotation annotation,
-  double scale,
-) {
+  double scale, {
+  Size? selectionSizePhysical,
+}) {
   final points = [
     for (final point in annotation.points)
       if (point.dx.isFinite && point.dy.isFinite) point * scale,
@@ -219,7 +340,21 @@ void _paintAnnotation(
       }
     case OverlayAnnotationTool.text:
       if (annotation.text.isNotEmpty) {
-        _paintText(canvas, points.first, annotation, scale);
+        // 文字统一按物理像素（scale=1）做 TextPainter 排版断行，再整体缩放
+        // 绘制到预览/导出坐标系，避免小字号（如 14.4px）排版与导出 18px 排版
+        // 因 hinting/避头尾规则产生折行差异。
+        final anchorPhysical = annotation.points.first;
+        canvas.save();
+        canvas.translate(anchorPhysical.dx * scale, anchorPhysical.dy * scale);
+        canvas.scale(scale);
+        _paintText(
+          canvas,
+          Offset.zero,
+          annotation,
+          1,
+          selectionSizePhysical: selectionSizePhysical,
+        );
+        canvas.restore();
       }
   }
 }
@@ -301,9 +436,16 @@ void _paintText(
   Canvas canvas,
   Offset offset,
   OverlayAnnotation annotation,
-  double scale,
-) {
-  final fontSize = math.max(6.0, 18 * (annotation.strokeWidth / 3)) * scale;
+  double scale, {
+  Size? selectionSizePhysical,
+}) {
+  final maxWidth = selectionSizePhysical == null
+      ? double.infinity
+      : overlayTextWrapWidthPhysical(
+          annotation,
+          selectionWidthPhysical: selectionSizePhysical.width,
+        );
+  final fontSize = effectiveTextFontSize(annotation) * scale;
   final haloColor = annotation.color.computeLuminance() > 0.45
       ? Colors.black
       : Colors.white;
@@ -313,6 +455,7 @@ void _paintText(
       style: TextStyle(
         fontSize: fontSize,
         fontWeight: FontWeight.w600,
+        height: kTextLineHeight,
         foreground: Paint()
           ..color = haloColor
           ..style = PaintingStyle.stroke
@@ -321,7 +464,7 @@ void _paintText(
       ),
     ),
     textDirection: TextDirection.ltr,
-  )..layout();
+  )..layout(maxWidth: maxWidth);
   try {
     strokeHalo.paint(canvas, offset);
   } finally {
@@ -335,10 +478,11 @@ void _paintText(
         color: annotation.color,
         fontSize: fontSize,
         fontWeight: FontWeight.w600,
+        height: kTextLineHeight,
       ),
     ),
     textDirection: TextDirection.ltr,
-  )..layout();
+  )..layout(maxWidth: maxWidth);
   try {
     fillText.paint(canvas, offset);
   } finally {

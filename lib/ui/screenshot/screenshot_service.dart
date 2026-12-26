@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/core.dart';
 import 'native/win_desktop.dart';
+import 'native/native_pin.dart';
+import 'native/native_pin_host.dart';
 import 'screenshot_window.dart';
 import 'windows/capture_overlay.dart';
 import 'windows/editor_window.dart';
@@ -33,6 +35,7 @@ enum HotkeySyncStatus { accepted, rejected, superseded, invalid }
 final class ScreenshotService {
   ScreenshotService._({required this.libraryPath, required this.pinPath}) {
     _activeInstance = this;
+    NativePinHost.install();
     _channel.setMethodCallHandler((call) async {
       if (!identical(_activeInstance, this)) return;
       if (call.method == 'capture' && _registered != null) await openCapture();
@@ -210,6 +213,7 @@ final class ScreenshotService {
     if (!identical(_activeInstance, this)) return;
     _activeInstance = null;
     _channel.setMethodCallHandler(null);
+    NativePinHost.dispose();
     await _setLock.run(() async {
       try {
         await _channel.invokeMethod<bool>('set');
@@ -252,6 +256,8 @@ final class ScreenshotService {
   Future<void> restorePins() async {
     if (_restored || pinPath == null) return;
     _restored = true;
+    await NativePin.closeAll();
+    NativePinHost.releaseClosedWindows();
     final store = PinStore(pinPath!);
     final dpr = WidgetsBinding.instance.platformDispatcher.views.isEmpty
         ? 1.0
@@ -268,11 +274,28 @@ final class ScreenshotService {
     // Slightly staggered so a dozen pins do not land exactly on top of each
     // other when their saved geometry is all zero.
     for (var i = 0; i < pins.length; i++) {
+      final pin = pins[i];
+      final x = pin.x != 0 || pin.y != 0 ? pin.x : 24.0 * (i % 8 + 1) * dpr;
+      final y = pin.x != 0 || pin.y != 0 ? pin.y : 24.0 * (i % 8 + 1) * dpr;
+      final restored = await NativePin.restoreFromDisk(
+        key: 'restored-${pin.id}',
+        pinId: pin.id,
+        pinPath: pinPath!,
+        x: x,
+        y: y,
+        width: pin.width,
+        height: pin.height,
+        alwaysOnTop: pin.alwaysOnTop,
+      );
+      if (restored) {
+        await Future<void>.delayed(const Duration(milliseconds: 12));
+        continue;
+      }
       await openScreenshotWindow(
         ScreenshotWindowKind.pin,
         libraryPath: libraryPath,
         pinPath: pinPath,
-        pinId: pins[i].id,
+        pinId: pin.id,
       );
       await Future<void>.delayed(const Duration(milliseconds: 40));
     }

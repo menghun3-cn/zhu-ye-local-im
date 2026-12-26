@@ -166,6 +166,12 @@ const Set<String> _systemOwnedOverlayKeys = {
   'alt+escape',
 };
 
+/// 内联文字编辑期间固定承担输入语义的组合键（Shift+Enter 换行）：
+/// 若允许改绑给完成/钉图/取消，会出现「输入框里换行、非输入态却触发动作」的分裂，
+/// 因此在遮罩快捷键里禁绑 `shift+enter`。`ctrl+enter` 默认即钉图且内联态同样
+/// 是「提交并钉图」，允许继续绑定给 `pin`。
+const Set<String> _inlineReservedOverlayKeys = {'shift+enter'};
+
 /// 遮罩动作实际允许落库的绑定：文法合法、非标注保留键、且不被 Windows
 /// 开始菜单/切窗等系统组合抢占。
 bool isAllowedOverlayHotkey(String accelerator) {
@@ -173,6 +179,7 @@ bool isAllowedOverlayHotkey(String accelerator) {
   if (normalized == null || isReservedCaptureOverlayKey(normalized)) {
     return false;
   }
+  if (_inlineReservedOverlayKeys.contains(normalized)) return false;
   if (normalized.split('+').contains('win')) return false;
   final parts = normalized.split('+');
   final key = parts.last;

@@ -10,6 +10,7 @@
 #include <string>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "native_pin.h"
 #include "screenshot_overlay_key.h"
 #include "screenshot_uia.h"
 
@@ -39,6 +40,10 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(),
       flutter_controller_->engine()->GetRegistrarForPlugin(
           "ScreenshotOverlayKeyPlugin"));
+  native_pin::RegisterHostChannel(
+      flutter_controller_->engine()->messenger(),
+      flutter_controller_->engine()->GetRegistrarForPlugin(
+          "NativePinPlugin"));
   // desktop_multi_window registers itself in each child engine. Only add
   // the plugins used by the screenshot windows, never the main host.
   DesktopMultiWindowSetWindowCreatedCallback([](void* view) {
@@ -56,6 +61,8 @@ bool FlutterWindow::OnCreate() {
     screenshot_overlay_key::RegisterChannel(
         engine->messenger(),
         engine->GetRegistrarForPlugin("ScreenshotOverlayKeyPlugin"));
+    native_pin::RegisterChannel(
+        engine->messenger(), engine->GetRegistrarForPlugin("NativePinPlugin"));
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
@@ -171,6 +178,7 @@ bool FlutterWindow::SetScreenshotHotkey(const flutter::EncodableValue* args,
 void FlutterWindow::OnDestroy() {
   // Before anything else: the notification-area icon refers to this window and
   // has to be gone by the time the window is.
+  native_pin::Shutdown();
   host_shell_.Detach();
   if (hotkey_id_ && GetHandle()) UnregisterHotKey(GetHandle(), hotkey_id_);
   hotkey_id_ = 0;

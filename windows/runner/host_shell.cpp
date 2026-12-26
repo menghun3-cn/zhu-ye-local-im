@@ -97,8 +97,9 @@ BOOL CALLBACK ClosePinWindowProc(HWND window, LPARAM) {
           static_cast<int>(sizeof(title) / sizeof(title[0])));
   if (length >= 3 && title[0] == kPinTitlePrefix[0] &&
       title[1] == kPinTitlePrefix[1] && title[2] == kPinTitlePrefix[2]) {
-    // WM_CLOSE goes through PinWindow's onWindowClose handler, which removes
-    // only that pin's record (never screenshot history) before closing.
+    // WM_CLOSE removes only that pin's record (never screenshot history):
+    // native pin windows emit pinClosed to Dart, Flutter PinWindow runs
+    // PinWindow._close.
     ::PostMessageW(window, WM_CLOSE, 0, 0);
   }
   return TRUE;

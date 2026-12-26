@@ -1,0 +1,8 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority; after
+# editing either side, bring the other along and re-record with the project's
+# translation-pairing verifier:
+#   git hash-object 2026-12-26-native-fast-pin.md
+#   git hash-object 2026-12-26-native-fast-pin.zh.md
+2026-12-26-native-fast-pin.md: a7887e6d525d5ee893c676f138949ad914308dfd
+2026-12-26-native-fast-pin.zh.md: 61e09ee2ab47a8110cbb41755c97bc81b7724086
